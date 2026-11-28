@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Roll an environment back (or forward) to a released image app:X.Y.Z.
-# Usage: scripts/rollback.sh <dv|qa|np|pd> <version>   e.g. pd 1.2.0
+# Usage: scripts/rollback.sh <dv|qa|pd> <version>   e.g. pd 1.2.0
 set -euo pipefail
 
 env=${1:-}
 version=${2:-}
-[[ $env =~ ^(dv|qa|np|pd)$ ]] || { echo "error: env must be dv, qa, np or pd"; exit 1; }
+[[ $env =~ ^(dv|qa|pd)$ ]] || { echo "error: env must be dv, qa or pd"; exit 1; }
 version=${version#v}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version must be MAJOR.MINOR.PATCH"; exit 1; }
 

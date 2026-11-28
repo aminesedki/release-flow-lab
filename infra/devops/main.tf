@@ -133,15 +133,6 @@ resource "google_project_iam_member" "build_run_admin" {
   member  = "serviceAccount:${google_service_account.build[each.key].email}"
 }
 
-# Promoting builds read the image currently serving the source environment
-resource "google_project_iam_member" "build_source_viewer" {
-  for_each = { for env, e in var.envs : env => e if e.promote_from != null }
-
-  project = var.envs[each.value.promote_from].project_id
-  role    = "roles/run.viewer"
-  member  = "serviceAccount:${google_service_account.build[each.key].email}"
-}
-
 # gcloud calls of the build are billed to the env project
 resource "google_project_iam_member" "build_quota" {
   for_each = var.envs
@@ -168,8 +159,7 @@ data "google_project" "envs" {
 
 # ------------------------------------------------------------------
 # Registry IAM: authoritative policy per registry (no per-member races)
-# writer = own build SA; reader = own runtime SA + every other env's build SA,
-# runtime SA and Cloud Run service agent (promotion passes image URIs across)
+# The build SA writes images; the runtime SA and Cloud Run service agent read them.
 # ------------------------------------------------------------------
 data "google_iam_policy" "registry" {
   for_each = var.envs
@@ -181,12 +171,10 @@ data "google_iam_policy" "registry" {
 
   binding {
     role = "roles/artifactregistry.reader"
-    members = concat(
-      ["serviceAccount:${local.app[each.key].runtime_sa}"],
-      [for other in keys(var.envs) : "serviceAccount:${google_service_account.build[other].email}" if other != each.key],
-      [for other in keys(var.envs) : "serviceAccount:${local.app[other].runtime_sa}" if other != each.key],
-      [for other in keys(var.envs) : "serviceAccount:service-${data.google_project.envs[other].number}@serverless-robot-prod.iam.gserviceaccount.com" if other != each.key],
-    )
+    members = [
+      "serviceAccount:${local.app[each.key].runtime_sa}",
+      "serviceAccount:service-${data.google_project.envs[each.key].number}@serverless-robot-prod.iam.gserviceaccount.com",
+    ]
   }
 }
 
@@ -200,7 +188,7 @@ resource "google_artifact_registry_repository_iam_policy" "app" {
 }
 
 # ------------------------------------------------------------------
-# Cloud Build triggers (devops project, one per env branch + tags for pd)
+# Cloud Build triggers (all branches/tags to dv, candidate tags to qa, stable tags to pd)
 # ------------------------------------------------------------------
 resource "google_cloudbuild_trigger" "branch" {
   # pd (prod) deploys tagged releases only: watch_branch = false there
@@ -221,35 +209,30 @@ resource "google_cloudbuild_trigger" "branch" {
     }
   }
 
-  # dv builds the image; qa/np promote the image validated by the previous env
-  filename = each.value.promote_from == null ? "cloudbuild.yaml" : "cloudbuild-promote.yaml"
+  filename = "cloudbuild.yaml"
 
   # the build output shows on the commit check (logs + console link)
   include_build_logs = "INCLUDE_BUILD_LOGS_WITH_STATUS"
 
-  substitutions = merge(
-    {
-      _ENV           = each.key
-      _SERVICE       = local.app[each.key].service
-      _PROJECT       = each.value.project_id
-      _REGION        = var.region
-      _REGISTRY_HOST = "${var.region}-docker.pkg.dev/${each.value.project_id}"
-      _REPO          = google_artifact_registry_repository.app[each.key].repository_id
-      _RUNTIME_SA    = local.app[each.key].runtime_sa
-      _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
-    },
-    each.value.promote_from == null ? {} : {
-      _SOURCE_ENV     = each.value.promote_from
-      _SOURCE_PROJECT = var.envs[each.value.promote_from].project_id
-    }
-  )
+  substitutions = {
+    _ENV           = each.key
+    _SERVICE       = local.app[each.key].service
+    _PROJECT       = each.value.project_id
+    _REGION        = var.region
+    _REGISTRY_HOST = "${var.region}-docker.pkg.dev/${each.value.project_id}"
+    _REPO          = google_artifact_registry_repository.app[each.key].repository_id
+    _RUNTIME_SA    = local.app[each.key].runtime_sa
+    _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
+    _GITHUB_OWNER  = var.github_owner
+    _GITHUB_REPO   = var.github_repo
+  }
 
   tags = ["cd", each.key]
 
   depends_on = [google_project_service.devops_apis]
 }
 
-# Optional second trigger: deploy tagged releases (vX.Y.Z) to this environment
+# Optional tag trigger: any tag for dv, QA candidate tags for qa, stable tags for pd
 resource "google_cloudbuild_trigger" "tags" {
   for_each = { for env, e in var.envs : env => e if e.watch_tags }
 
@@ -264,7 +247,7 @@ resource "google_cloudbuild_trigger" "tags" {
     name  = var.github_repo
 
     push {
-      tag = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+      tag = each.value.tag_pattern != null ? each.value.tag_pattern : "^[0-9]+\\.[0-9]+\\.[0-9]+$"
     }
   }
 
@@ -282,6 +265,8 @@ resource "google_cloudbuild_trigger" "tags" {
     _REPO          = google_artifact_registry_repository.app[each.key].repository_id
     _RUNTIME_SA    = local.app[each.key].runtime_sa
     _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
+    _GITHUB_OWNER  = var.github_owner
+    _GITHUB_REPO   = var.github_repo
   }
 
   tags = ["release", each.key]

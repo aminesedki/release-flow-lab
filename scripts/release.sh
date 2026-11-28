@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release tool: compute next semver from Conventional Commits, update
-# CHANGELOG.md + pyproject.toml, tag vX.Y.Z on main, push, create the
+# CHANGELOG.md + pyproject.toml, tag X.Y.Z on main, push, create the
 # GitHub Release.
 #
 # Usage: ./scripts/release.sh [--dry-run] [VERSION]
@@ -20,10 +20,19 @@ git fetch --tags --force --quiet
 [[ -z $(git status --porcelain) ]] || { echo "error: uncommitted changes"; exit 1; }
 
 # --- last tag + commits since ---------------------------------------------------
-if last=$(git describe --abbrev=0 --match 'v[0-9]*' 2>/dev/null); then
+last=$(git tag --list | python3 -c '
+import re, sys
+tags = [line.strip() for line in sys.stdin if line.strip()]
+valid = []
+for tag in tags:
+    version = tag[1:] if tag.startswith("v") else tag
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        valid.append((tuple(map(int, version.split("."))), tag))
+print(max(valid)[1] if valid else "")
+')
+if [[ -n $last ]]; then
   range="$last..HEAD"
 else
-  last=""
   range="HEAD"
 fi
 commits=$(git log --pretty=format:'%s' $range)
@@ -49,8 +58,8 @@ else
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version must be MAJOR.MINOR.PATCH"; exit 1; }
 fi
 
-tag="v$version"
-[[ -z $(git tag --list "$tag") ]] || { echo "error: tag $tag already exists"; exit 1; }
+tag="$version"
+[[ -z $(git tag --list "$tag") && -z $(git tag --list "v$tag") ]] || { echo "error: tag $tag already exists"; exit 1; }
 echo "Releasing $tag ($(echo "$commits" | wc -l) commits since ${last:-beginning})"
 
 # --- changelog section ------------------------------------------------------------
