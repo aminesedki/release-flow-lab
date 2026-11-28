@@ -6,7 +6,7 @@ name: Deployments
 
 on:
   push:
-    branches: [rc/dv, rc/qa, rc/np]
+    branches: [rc/dv, rc/qa]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   check_run:
     types: [completed]
@@ -30,7 +30,6 @@ jobs:
           case "$REF_TYPE/$REF_NAME" in
             branch/rc/dv) env=dv ;;
             branch/rc/qa) env=qa ;;
-            branch/rc/np) env=np ;;
             tag/*)        env=pd ;;
             *) echo "::error::unexpected ref $REF_TYPE/$REF_NAME"; exit 1 ;;
           esac

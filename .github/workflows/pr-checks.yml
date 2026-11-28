@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
   push:
-    branches: [rc/dv, rc/qa, rc/np, main]
+    branches: [rc/dv, rc/qa, main]
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -35,15 +35,12 @@ jobs:
           elif [[ $BASE_REF == 'rc/qa' ]]; then
             [[ $HEAD_REF == 'rc/dv' ]] && { echo "promotion rc/dv -> rc/qa"; exit 0; }
             refuse "only rc/dv may merge into rc/qa"
-          elif [[ $BASE_REF == 'rc/np' ]]; then
-            [[ $HEAD_REF == 'rc/qa' ]] && { echo "promotion rc/qa -> rc/np"; exit 0; }
-            refuse "only rc/qa may merge into rc/np"
           elif [[ $BASE_REF == 'main' ]]; then
-            [[ $HEAD_REF == 'rc/np' ]] && { echo "promotion rc/np -> main (release)"; exit 0; }
+            [[ $HEAD_REF == 'rc/qa' ]] && { echo "promotion rc/qa -> main (release)"; exit 0; }
             [[ $HEAD_REF =~ ^hotfix/${slug}$ ]] && { echo "hotfix -> main"; exit 0; }
-            refuse "only rc/np or hotfix/* may merge into main"
+            refuse "only rc/qa or hotfix/* may merge into main"
           else
-            refuse "PRs may only target rc/dv, rc/qa, rc/np or main"
+            refuse "PRs may only target rc/dv, rc/qa or main"
           fi
 
   pr-title:

@@ -14,14 +14,8 @@ envs = {
     watch_branch = true
     promote_from = "dv"
   }
-  np = {
-    project_id   = "aminesedki-rf2-np"
-    branch       = "rc/np"
-    watch_tags   = false
-    watch_branch = true
-    promote_from = "qa"
-  }
 }
-# pd (aminesedki-rf2-pd) re-added here once its billing link is restored:
+
+# pd: re-add here once its billing link is restored (project aminesedki-rf2-pd):
 #   pd = { project_id = "aminesedki-rf2-pd", branch = "main",
 #          watch_tags = true, watch_branch = false }
