@@ -32,4 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_TAG: ${{ inputs.qa_candidate_tag }}
           VERSION_OVERRIDE: ${{ inputs.version_override }}
-        run: ./scripts/generate-release-tag.sh "$CANDIDATE_TAG" "${VERSION_OVERRIDE:-}"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./scripts/generate-release-tag.sh "$CANDIDATE_TAG" "${VERSION_OVERRIDE:-}"
