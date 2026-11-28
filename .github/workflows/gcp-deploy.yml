@@ -63,11 +63,9 @@ jobs:
             -H "Content-type: application/json" \
             -d "{\"ref\": \"$GIT_REF\"}" \
             "$WEBHOOK_URL?key=$CB_API_KEY&secret=$WEBHOOK_KEY&trigger=$trigger_name&projectId=$project_id")
-          build_name=$(echo "$response" | jq -r '.name // empty')
-          [[ -n $build_name ]] || { echo "::error::webhook rejected: $response"; exit 1; }
-          build_id=${build_name##*/}
-          echo "Cloud Build $build_id dispatched (deploy $GIT_REF to ${{ inputs.environment }})"
-          echo "https://console.cloud.google.com/cloud-build/builds;region=europe-west9/$build_id?project=424200997337"
+          [[ $response != *'"error"'* ]] || { echo "::error::webhook rejected: $response"; exit 1; }
+          echo "Webhook accepted (${{ inputs.environment }} <- $GIT_REF)"
+          echo "Cloud Build history: https://console.cloud.google.com/cloud-build/builds;region=europe-west9?project=424200997337"
 
   release-tag:
     if: inputs.action == 'release-tag'
