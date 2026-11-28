@@ -53,6 +53,7 @@ jobs:
         env:
           WEBHOOK_URL: ${{ vars[format('WEBHOOK_URL_{0}', inputs.environment)] }}
           WEBHOOK_KEY: ${{ secrets[format('WEBHOOK_KEY_{0}', inputs.environment)] }}
+          CB_API_KEY: ${{ secrets.CB_API_KEY }}
           GIT_REF: ${{ inputs.git_ref }}
         run: |
           set -euo pipefail
@@ -60,7 +61,7 @@ jobs:
             -H "X-GCP-Webhook-Secret: $WEBHOOK_KEY" \
             -H "Content-Type: application/json" \
             -d "{\"ref\": \"$GIT_REF\"}" \
-            "$WEBHOOK_URL")
+            "$WEBHOOK_URL?key=$CB_API_KEY")
           build_name=$(echo "$response" | jq -r '.name // empty')
           [[ -n $build_name ]] || { echo "::error::webhook rejected: $response"; exit 1; }
           build_id=${build_name##*/}
