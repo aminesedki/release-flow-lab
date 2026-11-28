@@ -7,8 +7,8 @@ feat/*, fix/*, docs/*, chore/*, ... ─PR→ rc/dv ─PR→ rc/qa ─PR→ main
 
 ## Build once, promote the image
 
-The dv build is the only image build in the promote chain. When `rc/qa` or
-`rc/np` is pushed, the Cloud Build trigger runs `cloudbuild-promote.yaml`
+The dv build is the only image build in the promote chain. When `rc/qa` is
+pushed, the Cloud Build trigger runs `cloudbuild-promote.yaml`
 (`scripts/cb-promote.sh`): it reads the image **currently serving the previous
 environment** and deploys that exact image, without rebuilding. Promotions
 always carry the validated artifact, and every deploy ends with a smoke test
