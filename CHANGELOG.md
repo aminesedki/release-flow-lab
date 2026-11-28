@@ -1,5 +1,74 @@
 # Changelog
 
+## [1.3.0] - 2026-11-28
+
+### Added
+
+- feat(ci): build-once promotion, smoke tests, terraform ci, monitoring, hardening
+- feat(infra): cross-project image pull grants
+- feat(infra): cross-project image pull grants
+- feat(infra): cross-project image pull grants (service agent + runtime SA)
+- feat(ci): promote validated image, smoke tests, terraform ci, monitoring, rollback tooling
+
+### Fixed
+
+- fix(infra): artifact registry host is region-scoped
+- fix(infra): artifact registry host is region-scoped
+- fix(infra): artifact registry host is region-scoped
+
+### Changed
+
+- docs: remove np references
+- docs: remove np references
+- docs: two-environment promote chain
+- docs: two-environment promote chain
+- chore(ci): drop np environment (dv, qa, pd)
+- chore(ci): drop np environment (dv, qa, pd)
+- docs: update project ids to aminesedki-rf2 set
+- docs: update project ids to aminesedki-rf2 set
+- Promotion rc/dv -> rc/qa
+- chore(ci): pipeline test after project recreation
+- refactor(infra): new project set aminesedki-rf2 (pd pending billing)
+- refactor(infra): new project set aminesedki-rf2 (pd pending billing)
+- refactor(infra): new project set aminesedki-rf2 (pd pending billing)
+- docs: correct release and deployment guidance
+- docs: correct release and deployment guidance
+- docs: correct release and deployment guidance
+- docs: verify release documentation and monitoring details
+- docs: verify release documentation and monitoring details
+- docs: verify release documentation and monitoring details
+- docs: handbook updated for build-once promotion, monitoring and tooling
+- docs: handbook updated for build-once promotion, monitoring and tooling
+- docs: handbook updated for build-once promotion, monitoring and tooling
+- docs: build-once promotion, monitoring and tooling sections
+- docs: build-once promotion, monitoring and tooling sections
+- docs: build-once promotion, monitoring and tooling sections
+- style(terraform): align alert policy attributes
+- Promotion rc/dv -> rc/qa
+- docs: add project overview and usage README
+- docs: add project overview and usage README
+- docs: add project overview and usage README
+- chore(infra): drop leftover devops modules and envs dirs after refactor
+- chore(infra): drop leftover devops modules and envs dirs after refactor
+- docs: improve handbook PDF layout and tables
+- docs: improve handbook PDF layout and tables
+- docs: improve handbook PDF layout and tables
+- docs: devops-project architecture after refactor
+- docs: devops-project architecture after refactor
+- docs: devops-project architecture after refactor
+- chore(ci): test devops-project build
+- refactor(infra): devops project owns triggers, build SAs, logs and states
+- refactor(infra): devops project owns triggers, build SAs, logs and states
+- refactor(infra): devops project owns triggers, build SAs, logs and states (zip model)
+- refactor(infra): app states in central devops bucket
+- refactor(infra): app states in central devops bucket
+- refactor(infra): app states in central devops bucket
+- docs: release flow handbook (pdf)
+- docs: release flow handbook (pdf)
+- docs: release flow handbook (pdf)
+- docs(release): hotfix and rollback procedures
+- docs(release): hotfix and rollback procedures; prod releases only
+- docs(release): hotfix and rollback procedures; prod releases only
 ## [1.2.1] - 2026-11-22
 
 ### Fixed
