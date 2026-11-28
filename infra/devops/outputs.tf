@@ -30,7 +30,7 @@ output "manual_deploy_webhooks" {
   description = "Manual deploy webhook URL per environment (call with X-GCP-Webhook-Secret header)"
   value = {
     for env, t in google_cloudbuild_trigger.manual :
-    env => "https://cloudbuild.googleapis.com/v1/projects/${var.devops_project_id}/locations/${var.region}/triggers/${t.trigger_id}:webhook"
+    env => "https://cloudbuild.googleapis.com/v1/projects/${var.devops_project_id}/locations/${var.region}/triggers/${t.name}:webhook"
   }
 }
 
