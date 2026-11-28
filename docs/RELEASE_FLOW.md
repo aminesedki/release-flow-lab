@@ -1,7 +1,7 @@
 # Release flow
 
 ```
-feat/*, fix/*, docs/*, chore/*, ... ─PR→ rc/dv ─PR→ rc/qa ─PR→ rc/np ─PR→ main
+feat/*, fix/*, docs/*, chore/*, ... ─PR→ rc/dv ─PR→ rc/qa ─PR→ main
         (deploy dv via Cloud Build)   (qa)     (np)      (pd + tags)
 ```
 
@@ -41,7 +41,6 @@ environment registries (`containerscanning` API).
 |--------------|-----------------------------------------|-------------|---------------------|
 | `rc/dv`      | integration of work branches            | dv          | push to `rc/dv`     |
 | `rc/qa`      | promotion of dv (release candidate QA)  | qa          | push to `rc/qa`     |
-| `rc/np`      | promotion of qa (pre-prod)              | np          | push to `rc/np`     |
 | `main`       | production release source               | pd          | tags `vX.Y.Z` only  |
 | `hotfix/*`   | urgent fixes proposed directly to main  | none directly | merged to main, then released by tag |
 
@@ -51,8 +50,7 @@ environment registries (`containerscanning` API).
 |--------|--------------|
 | `rc/dv`| `feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, `perf/*`, `ci/*`, `test/*`, `build/*`, `dependabot/*` |
 | `rc/qa`| `rc/dv` only |
-| `rc/np`| `rc/qa` only |
-| `main` | `rc/np` only (plus `hotfix/*`) |
+| `main` | `rc/qa` only (plus `hotfix/*`) |
 
 - PR titles follow Conventional Commits: `feat(scope): summary`
 - 1 approving review, stale review dismissal, no force push
