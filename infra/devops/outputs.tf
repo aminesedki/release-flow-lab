@@ -25,3 +25,17 @@ output "build_sas" {
   description = "Build service account email per environment (in the devops project)"
   value       = { for env, sa in google_service_account.build : env => sa.email }
 }
+
+output "manual_deploy_webhooks" {
+  description = "Manual deploy webhook URL per environment (call with X-GCP-Webhook-Secret header)"
+  value = {
+    for env, t in google_cloudbuild_trigger.manual :
+    env => "https://cloudbuild.googleapis.com/v1/projects/${var.devops_project_id}/locations/${var.region}/triggers/${t.trigger_id}:webhook"
+  }
+}
+
+output "manual_deploy_webhook_keys" {
+  description = "Webhook secret values (store as GitHub secrets, never commit)"
+  value       = { for env, v in google_secret_manager_secret_version.webhook_key : env => v.secret_data }
+  sensitive   = true
+}
