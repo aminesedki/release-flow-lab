@@ -8,7 +8,7 @@ any branch/tag -> dv; candidate tag -> qa; stable tag X.Y.Z -> pd
 
 Any branch or tag push builds and deploys to dv. A candidate tag such as
 `1.4.0-rc.1` builds and deploys to QA only if its commit is reachable from
-`rc/dv` or `main`. Stable numeric tags (`1.4.0`, no `v` prefix) deploy to pd
+`rc/qa` or `main`. Stable numeric tags (`1.4.0`, no `v` prefix) deploy to pd
 when its billing link is available. Every deployment runs a smoke test
 (`scripts/cb-smoke.sh`) that checks `/health` and `/version`.
 
@@ -89,7 +89,7 @@ cannot be deleted through normal pushes.
 
 ### QA candidate tags and manual release generation
 
-Create a candidate tag on a commit reachable from `rc/dv` or `main`:
+Create a candidate tag on a commit reachable from `rc/qa` or `main`:
 
 ```bash
 git tag -a 1.4.0-rc.1 <commit-sha> -m "QA candidate 1.4.0-rc.1"
@@ -97,7 +97,7 @@ git push origin 1.4.0-rc.1
 ```
 
 The candidate deploys to dv and QA. The QA pipeline validates that the tag's
-commit is reachable from `rc/dv` or `main`. After QA passes, promote the
+commit is reachable from `rc/qa` or `main`. After QA passes, promote the
 candidate through `rc/qa` into `main`, then manually run **Release tag
 generator** from the Actions tab on `main` with the candidate tag. It verifies
 QA success and main ancestry before calculating the next stable version.

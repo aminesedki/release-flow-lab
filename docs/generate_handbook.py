@@ -46,21 +46,21 @@ p("This manual explains how changes move from any developer branch through dv an
 
 # 1
 h1("1. Release path")
-p("The development environment is a shared preview: any branch or tag push can deploy to dv. QA accepts only candidate tags whose commit is reachable from rc/dv or main. Production accepts stable numeric SemVer tags only (no v prefix) and is currently waiting for its billing link.")
-code(["any branch or tag -> dv", "candidate tag X.Y.Z-rc.N from rc/dv or main -> qa", "QA passes + candidate promoted to main", "manual Release tag generator -> stable tag X.Y.Z -> pd"])
-table(["Env","Project","Trigger"],[["dv","aminesedki-rf2-dv","any branch push or tag"],["qa","aminesedki-rf2-qa","X.Y.Z-rc.N tag; commit must descend from rc/dv or main"],["pd","aminesedki-rf2-pd","stable X.Y.Z tag only; billing pending"]],[18*mm,56*mm,95*mm])
+p("The development environment is a shared preview: any branch or tag push can deploy to dv. QA accepts only candidate tags whose commit is reachable from rc/qa or main. Production accepts stable numeric SemVer tags only (no v prefix) and is currently waiting for its billing link.")
+code(["any branch or tag -> dv", "candidate tag X.Y.Z-rc.N from rc/qa or main -> qa", "QA passes + candidate promoted to main", "manual Release tag generator -> stable tag X.Y.Z -> pd"])
+table(["Env","Project","Trigger"],[["dv","aminesedki-rf2-dv","any branch push or tag"],["qa","aminesedki-rf2-qa","X.Y.Z-rc.N tag; commit must descend from rc/qa or main"],["pd","aminesedki-rf2-pd","stable X.Y.Z tag only; billing pending"]],[18*mm,56*mm,95*mm])
 
 # 2
 h1("2. Branch rules and PRs")
 table(["PR target","Allowed source"],[["rc/dv","feat/*, fix/*, docs/*, chore/*, refactor/*, perf/*, ci/*, test/*, build/*, dependabot/*"],["rc/qa","rc/dv only"],["main","rc/qa or hotfix/*"]],[35*mm,134*mm])
-bullets(["PR checks: branch-policy, pr-title and tests.","Protected branches require a PR and one approval; stale approvals are dismissed. Force pushes/deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint.","A tag is a ref to a commit, not to a branch. QA verifies the tagged commit is reachable from rc/dv or main."])
+bullets(["PR checks: branch-policy, pr-title and tests.","Protected branches require a PR and one approval; stale approvals are dismissed. Force pushes/deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint.","A tag is a ref to a commit, not to a branch. QA verifies the tagged commit is reachable from rc/qa or main."])
 
 # 3
 h1("3. Develop and deploy")
 h2("Preview any work branch in dv")
 code(["git switch -c feat/<ticket>-<desc> origin/rc/dv","git add . && git commit -m 'feat(scope): summary'","git push -u origin feat/<ticket>-<desc>","# Cloud Build deploys the branch to dv; then open a PR into rc/dv"])
 h2("Deploy a candidate to QA")
-code(["# choose a commit on rc/dv or main, then tag it with no v prefix","git tag -a 1.4.0-rc.1 <commit-sha> -m 'QA candidate 1.4.0-rc.1'","git push origin 1.4.0-rc.1"])
+code(["# choose a commit on rc/qa or main, then tag it with no v prefix","git tag -a 1.4.0-rc.1 <commit-sha> -m 'QA candidate 1.4.0-rc.1'","git push origin 1.4.0-rc.1"])
 p("The QA trigger validates the candidate tag's ancestry, builds that source and deploys it to qa. The same tag is also previewed in dv because dv watches all tags.")
 
 # 4
@@ -98,7 +98,7 @@ bullets(["Uptime checks call /health every 60 seconds from three regions; email 
 
 # 9
 h1("9. Troubleshooting")
-table(["Symptom","Check"],[["QA tag rejected","Candidate must be X.Y.Z-rc.N and point to a commit reachable from rc/dv or main."],["branch-policy failed","Open PR only from the allowed source branch for that target."],["uv.lock mismatch","Run uv lock and commit uv.lock with pyproject.toml."],["Cloud Build check red","Open the attached Cloud Build log; fix forward with a new commit."],["Registry push 404","Use <region>-docker.pkg.dev/<project>/<repo>; hostname is region-based."],["pd cannot deploy","Check pd project billing and that it is included in infra/devops/terraform.tfvars."]],[53*mm,122*mm])
+table(["Symptom","Check"],[["QA tag rejected","Candidate must be X.Y.Z-rc.N and point to a commit reachable from rc/qa or main."],["branch-policy failed","Open PR only from the allowed source branch for that target."],["uv.lock mismatch","Run uv lock and commit uv.lock with pyproject.toml."],["Cloud Build check red","Open the attached Cloud Build log; fix forward with a new commit."],["Registry push 404","Use <region>-docker.pkg.dev/<project>/<repo>; hostname is region-based."],["pd cannot deploy","Check pd project billing and that it is included in infra/devops/terraform.tfvars."]],[53*mm,122*mm])
 
 doc=SimpleDocTemplate(OUT,pagesize=A4,rightMargin=18*mm,leftMargin=18*mm,topMargin=18*mm,bottomMargin=18*mm,title="Release Flow Handbook",author="release-flow-lab")
 def page(canvas,doc):
