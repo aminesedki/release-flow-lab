@@ -55,10 +55,9 @@ hotfix/* ---------------------------------------------------------------------> 
 |---|---|---|
 | `dv` | `aminesedki-rf2-dv` | push to `rc/dv` |
 | `qa` | `aminesedki-rf2-qa` | push to `rc/qa` |
-| `np` | `aminesedki-rf2-np` | push to `rc/np` |
 | `pd` | `aminesedki-rf2-pd` | SemVer tag `vMAJOR.MINOR.PATCH` only |
 
-Every change enters through a PR. The CI checks enforce branch direction, conventional PR titles and tests. The promotion branches only accept their predecessor (`rc/dv` to `rc/qa`, `rc/qa` to `rc/np`, `rc/np` to `main`). `hotfix/*` may target `main` for urgent fixes.
+Every change enters through a PR. The CI checks enforce branch direction, conventional PR titles and tests. The promotion branches only accept their predecessor (`rc/dv` to `rc/qa`, `rc/qa` to `main`). `hotfix/*` may target `main` for urgent fixes.
 
 Release from a clean, up-to-date `main` branch:
 
