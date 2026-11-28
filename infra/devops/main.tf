@@ -151,17 +151,6 @@ resource "google_project_iam_member" "build_quota" {
   member  = "serviceAccount:${google_service_account.build[each.key].email}"
 }
 
-# Pushes images to the env registry
-resource "google_artifact_registry_repository_iam_member" "build_writer" {
-  for_each = var.envs
-
-  project    = each.value.project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.app[each.key].repository_id
-  role       = "roles/artifactregistry.writer"
-  member     = "serviceAccount:${google_service_account.build[each.key].email}"
-}
-
 # A rollout runs the revision as the env runtime SA
 resource "google_service_account_iam_member" "build_actas_runtime" {
   for_each = var.envs
@@ -177,49 +166,37 @@ data "google_project" "envs" {
   project_id = each.value.project_id
 }
 
-# Cross-project image deploy: the Cloud Run service agent of the target env
-# pulls the image from the source env registry (see run docs "other projects")
-resource "google_artifact_registry_repository_iam_member" "promote_service_agent_reader" {
-  for_each = { for env, e in var.envs : env => e if e.promote_from != null }
-
-  project    = var.envs[each.value.promote_from].project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.app[each.value.promote_from].repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = "serviceAccount:service-${data.google_project.envs[each.key].number}@serverless-robot-prod.iam.gserviceaccount.com"
-}
-
-# The service's runtime SA also pulls the image on container start
-resource "google_artifact_registry_repository_iam_member" "promote_runtime_reader" {
-  for_each = { for env, e in var.envs : env => e if e.promote_from != null }
-
-  project    = var.envs[each.value.promote_from].project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.app[each.value.promote_from].repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = "serviceAccount:${local.app[each.key].runtime_sa}"
-}
-
-# Promoting builds pull the image from the source environment's registry
-resource "google_artifact_registry_repository_iam_member" "promote_source_reader" {
-  for_each = { for env, e in var.envs : env => e if e.promote_from != null }
-
-  project    = var.envs[each.value.promote_from].project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.app[each.value.promote_from].repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = "serviceAccount:${google_service_account.build[each.key].email}"
-}
-
-# The env runtime SA pulls images from its registry
-resource "google_artifact_registry_repository_iam_member" "runtime_reader" {
+# ------------------------------------------------------------------
+# Registry IAM: authoritative policy per registry (no per-member races)
+# writer = own build SA; reader = own runtime SA + every other env's build SA,
+# runtime SA and Cloud Run service agent (promotion passes image URIs across)
+# ------------------------------------------------------------------
+data "google_iam_policy" "registry" {
   for_each = var.envs
 
-  project    = each.value.project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.app[each.key].repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = "serviceAccount:${local.app[each.key].runtime_sa}"
+  binding {
+    role    = "roles/artifactregistry.writer"
+    members = ["serviceAccount:${google_service_account.build[each.key].email}"]
+  }
+
+  binding {
+    role = "roles/artifactregistry.reader"
+    members = concat(
+      ["serviceAccount:${local.app[each.key].runtime_sa}"],
+      [for other in keys(var.envs) : "serviceAccount:${google_service_account.build[other].email}" if other != each.key],
+      [for other in keys(var.envs) : "serviceAccount:${local.app[other].runtime_sa}" if other != each.key],
+      [for other in keys(var.envs) : "serviceAccount:service-${data.google_project.envs[other].number}@serverless-robot-prod.iam.gserviceaccount.com" if other != each.key],
+    )
+  }
+}
+
+resource "google_artifact_registry_repository_iam_policy" "app" {
+  for_each = var.envs
+
+  project     = each.value.project_id
+  location    = var.region
+  repository  = google_artifact_registry_repository.app[each.key].repository_id
+  policy_data = data.google_iam_policy.registry[each.key].policy_data
 }
 
 # ------------------------------------------------------------------
