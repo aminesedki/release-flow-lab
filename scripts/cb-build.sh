@@ -9,10 +9,11 @@ if [ -n "${MANUAL_VERSION:-}" ]; then
 elif [ -n "${TAG_NAME:-}" ]; then
   VERSION="${TAG_NAME#v}"
 else
-  VERSION="0.0.0-dev.${SHORT_SHA}"
+  VERSION="0.0.0-dev.${SHORT_SHA:-unknown}"
 fi
 
-# unique image tag per deploy (short SHA for automatic builds, timestamp for manual)
+# unique image tag per deploy (short SHA for automatic builds, timestamp for manual;
+# webhook builds have no SHORT_SHA)
 TAG="${SHORT_SHA:-manual-$(date +%Y%m%d%H%M%S)}"
 IMAGE="$_REGISTRY_HOST/$_REPO/app:$TAG"
 
