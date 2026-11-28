@@ -1,46 +1,27 @@
 name: GCP-DEPLOY
 
-# Manual control over GCP deployments and releases.
-# - action "deploy":     deploy any branch or tag to dv or qa (pd when billing returns)
-# - action "release-tag": promote a QA-passed candidate (merged into main) to a
-#   stable X.Y.Z release tag (no v prefix). Requires the candidate commit to be
-#   on main and to have a successful QA Cloud Build check.
-# Both actions call GCP through Cloud Build webhooks (no WIF, no service keys).
-
+# Manual deploy of any branch or tag to dv, qa (or pd when billing returns).
+# Cloud Build performs the GCP deployment via a webhook trigger; this workflow
+# only dispatches it. No listener, no automatic deploys.
 on:
   workflow_dispatch:
     inputs:
-      action:
-        description: "deploy | release-tag"
-        required: true
-        type: string
-        default: deploy
       environment:
-        description: "deploy action: dv | qa | pd"
-        required: false
+        description: "dv | qa | pd"
+        required: true
         type: string
         default: dv
       git_ref:
-        description: "deploy action: branch or tag to deploy (e.g. main, 1.4.0-rc.1)"
-        required: false
+        description: "Branch or tag to deploy (e.g. main, 1.4.0-rc.1)"
+        required: true
         type: string
         default: main
-      qa_candidate_tag:
-        description: "release-tag action: successful QA candidate, e.g. 1.4.0-rc.1"
-        required: false
-        type: string
-      version_override:
-        description: "release-tag action: optional stable version (no v prefix)"
-        required: false
-        type: string
 
 permissions:
-  contents: write
-  checks: read
+  contents: read
 
 jobs:
   deploy:
-    if: inputs.action == 'deploy'
     runs-on: ubuntu-latest
     steps:
       - name: Validate inputs
@@ -66,21 +47,3 @@ jobs:
           [[ $response != *'"error"'* ]] || { echo "::error::webhook rejected: $response"; exit 1; }
           echo "Webhook accepted (${{ inputs.environment }} <- $GIT_REF)"
           echo "Cloud Build history: https://console.cloud.google.com/cloud-build/builds;region=europe-west9?project=424200997337"
-
-  release-tag:
-    if: inputs.action == 'release-tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          ref: main
-      - name: Generate stable release tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ inputs.qa_candidate_tag }}
-          VERSION_OVERRIDE: ${{ inputs.version_override }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          ./scripts/generate-release-tag.sh "$CANDIDATE_TAG" "${VERSION_OVERRIDE:-}"
