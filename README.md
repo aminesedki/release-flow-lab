@@ -1,6 +1,6 @@
 # Release Flow Lab
 
-A small FastAPI service used to demonstrate a protected, multi-environment Git release strategy. GitHub pull requests promote changes through development, QA and pre-production; version tags deploy releases to production.
+A small FastAPI service used to demonstrate a protected, multi-environment Git release strategy. GitHub pull requests promote changes through development and QA; version tags deploy releases to production.
 
 ## Application
 
@@ -45,7 +45,7 @@ docker run --rm -p 8000:8000 release-flow-lab:local
 ## Release flow
 
 ```text
-feat/*, fix/*, docs/*, chore/*, ... -> rc/dv -> rc/qa -> rc/np -> main --tag vX.Y.Z--> pd
+feat/*, fix/*, docs/*, chore/*, ... -> rc/dv -> rc/qa -> main --tag vX.Y.Z--> pd
                                            deploy dv    deploy qa   deploy np             deploy release
 
 hotfix/* ---------------------------------------------------------------------> main
