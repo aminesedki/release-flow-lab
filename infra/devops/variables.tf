@@ -41,6 +41,6 @@ variable "envs" {
     branch       = string
     watch_tags   = optional(bool, false)
     watch_branch = optional(bool, true)
-    promote_from = optional(string)
+    tag_pattern  = optional(string)
   }))
 }

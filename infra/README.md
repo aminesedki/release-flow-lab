@@ -1,57 +1,76 @@
-# IaC layout
+# Terraform infrastructure
 
-Dedicated **devops project** (`aminesedki-rf2-devops`) owns everything platform-related:
-Terraform states, Cloud Build triggers, build service accounts, the Cloud Build log
-bucket, and it manages the per-env Artifact Registry repositories. The four
-environment projects (`aminesedki-rf2-dv/qa/np/pd`) only run the app: Cloud Run
-service + runtime service account.
+The lab has a dedicated devops project (`aminesedki-rf2-devops`) and separate
+application projects. The central state bucket is
+`gs://aminesedki-rf2-devops-tfstate`.
 
 ```
 infra/
-├── devops/                      # ONE stack in the devops project, all envs
-│   ├── provider.tf              # backend: gs://aminesedki-rf2-devops-tfstate (prefix devops)
-│   ├── main.tf                  # triggers, build SAs, cross-project IAM, log bucket, registries
-│   ├── terraform.tfvars         # the 4 envs (project, branch, watch_tags, watch_branch)
-│   └── bootstrap/               # one-time: devops project + central tfstate bucket (local state)
-└── app/                         # per-env stacks in the env projects
-    ├── provider.tf / variables.tf / main.tf / outputs.tf
-    └── envs/{dv,qa,np,pd}/      # terraform.tfvars + backend.tf (prefix app/<env>)
+├── devops/                         # one state; manages all configured envs
+│   ├── provider.tf                 # backend: gs://aminesedki-rf2-devops-tfstate/devops
+│   ├── main.tf                     # registries, Cloud Build, IAM, logs, monitoring
+│   ├── terraform.tfvars            # currently dv + qa; pd block waits for billing
+│   └── bootstrap/                  # one-time project + central state bucket
+└── app/                            # one state per environment
+    ├── provider.tf, variables.tf, main.tf, outputs.tf
+    └── envs/{dv,qa,pd}/            # only backend.tf + terraform.tfvars
 ```
 
-| Stack   | Scope | State |
-|---------|-------|-------|
-| `app`   | Cloud Run APIs, runtime SA, Cloud Run service (per env project) | `gs://aminesedki-rf2-devops-tfstate/app/<env>` |
-| `devops`| Cloud Build API + triggers (devops project), build SAs, log bucket, Artifact Registry repos (env projects), cross-project IAM | `gs://aminesedki-rf2-devops-tfstate/devops` |
+| Stack | Scope | Backend |
+|---|---|---|
+| `app` | Cloud Run API, runtime service account, Cloud Run service and public invoker | `gs://aminesedki-rf2-devops-tfstate/app/<env>` |
+| `devops` | Artifact Registry repositories (per env), Cloud Build triggers/build SAs, cross-project IAM, central build logs, uptime checks and alerts | `gs://aminesedki-rf2-devops-tfstate/devops` |
 
-## First-time setup (bootstrap, local state)
+## Bootstrap
+
+The bootstrap state is local. It creates the devops project and central state bucket:
 
 ```bash
 cd infra/devops/bootstrap
 terraform init
-terraform apply -var=devops_project_id=aminesedki-rf2-devops \
-  -var=billing_account=XXXXXX-XXXXXX-XXXXXX -var=org_id=ORG_DIGITS
+terraform apply \
+  -var=devops_project_id=aminesedki-rf2-devops \
+  -var=billing_account=YOUR_BILLING_ACCOUNT_ID \
+  -var=org_id=YOUR_ORG_ID
 ```
 
-## Applying
+## Apply an app environment
+
+Run from `infra/app`; the environment directory supplies only its backend and variables:
 
 ```bash
-# app stack, per environment
-cd infra/app
 terraform init -reconfigure -backend-config=envs/dv/backend.tf
+terraform plan -var-file=envs/dv/terraform.tfvars
 terraform apply -var-file=envs/dv/terraform.tfvars
+```
 
-# devops stack: one apply for all four environments
-cd ../devops
+Repeat for `qa` and `pd`. **pd is currently configured but inactive until its GCP
+project is billing-enabled.** When billing is ready, add pd to
+`infra/devops/terraform.tfvars` and apply the devops stack.
+
+## Apply the devops stack
+
+The devops root manages all enabled environments in one state. It reads the app
+outputs through `terraform_remote_state`, so apply the app stack first:
+
+```bash
+cd infra/devops
 terraform init -reconfigure
+terraform plan -var-file=terraform.tfvars
 terraform apply -var-file=terraform.tfvars
 ```
 
-The devops stack reads the app stack outputs via terraform_remote_state — apply
-the app stack of an env before the devops stack.
+Cloud Build runs in the devops project. The repository must be connected there
+once through Cloud Build > Triggers > Connect repository. Build logs are stored
+in `gs://cloudbuild-logs-aminesedki-rf2-devops`.
 
-The GitHub repository must be connected to the devops project with the Cloud
-Build GitHub App (console > Cloud Build > Triggers > Connect, project
-aminesedki-rf2-devops). Build logs: `gs://cloudbuild-logs-aminesedki-rf2-devops`.
-Legacy per-env buckets (`*-tfstate-app`, `*-tfstate-devops`, `*-build-logs`)
-are kept as archives of the states and logs that migrated to the devops
-project.
+## Pipeline model
+
+- dv: any branch or tag builds and deploys to the dv project.
+- qa: tags shaped `MAJOR.MINOR.PATCH-rc.N` deploy only when the tag commit is
+  reachable from `rc/dv` or `main`.
+- pd: stable `MAJOR.MINOR.PATCH` tags only; pd waits for billing to be enabled.
+- `infra/app/envs/np` and the old np project were removed from the active lab.
+
+The GCP-DEPLOY GitHub workflow mirrors Cloud Build check runs into GitHub
+Deployments; it does not authenticate to GCP or run the deployment itself.

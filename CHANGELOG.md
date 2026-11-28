@@ -184,8 +184,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project adheres to [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH`.
 
-Release candidates are tagged `vMAJOR.MINOR.PATCH-rc.N` and final releases
-`vMAJOR.MINOR.PATCH` (see [docs/RELEASE_FLOW.md](docs/RELEASE_FLOW.md)).
+Release candidates are tagged `MAJOR.MINOR.PATCH-rc.N` and final releases
+`MAJOR.MINOR.PATCH`, both without a `v` prefix (see [docs/RELEASE_FLOW.md](docs/RELEASE_FLOW.md)).
 
 ## [Unreleased]
 
