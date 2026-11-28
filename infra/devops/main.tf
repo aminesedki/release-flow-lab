@@ -374,11 +374,21 @@ resource "google_secret_manager_secret" "webhook_key" {
   }
 }
 
+# stable per-environment webhook key (uuid()/random regeneration on every
+# apply would invalidate the key stored in the GitHub secret)
+resource "random_password" "webhook_key" {
+  for_each = var.envs
+
+  length           = 32
+  special          = false
+  override_special = ""
+}
+
 resource "google_secret_manager_secret_version" "webhook_key" {
   for_each = var.envs
 
   secret      = google_secret_manager_secret.webhook_key[each.key].id
-  secret_data = uuid()
+  secret_data = random_password.webhook_key[each.key].result
 }
 
 # Cloud Build verifies webhook calls with this secret
