@@ -1,0 +1,39 @@
+name: GENERATE-RELEASE-TAG
+
+# Manual, QA-gated release: promote a successful QA candidate tag (merged into
+# main) to a stable X.Y.Z release tag (no v prefix). The stable tag deploys to
+# pd when its billing link is enabled.
+on:
+  workflow_dispatch:
+    inputs:
+      qa_candidate_tag:
+        description: "Successful QA candidate tag, e.g. 1.4.0-rc.1"
+        required: true
+        type: string
+      version_override:
+        description: "Optional stable version (MAJOR.MINOR.PATCH, no v prefix)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  checks: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Generate stable release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ inputs.qa_candidate_tag }}
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./scripts/generate-release-tag.sh "$CANDIDATE_TAG" "${VERSION_OVERRIDE:-}"
