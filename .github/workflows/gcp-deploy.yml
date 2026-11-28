@@ -57,11 +57,12 @@ jobs:
           GIT_REF: ${{ inputs.git_ref }}
         run: |
           set -euo pipefail
+          trigger_name=$(basename "$WEBHOOK_URL" | cut -d: -f1)
+          project_id=$(echo "$WEBHOOK_URL" | sed -n 's|.*projects/\([^/]*\)/locations.*|\1|p')
           response=$(curl -sS -X POST \
-            -H "X-GCP-Webhook-Secret: $WEBHOOK_KEY" \
-            -H "Content-Type: application/json" \
+            -H "Content-type: application/json" \
             -d "{\"ref\": \"$GIT_REF\"}" \
-            "$WEBHOOK_URL?key=$CB_API_KEY")
+            "$WEBHOOK_URL?key=$CB_API_KEY&secret=$WEBHOOK_KEY&trigger=$trigger_name&projectId=$project_id")
           build_name=$(echo "$response" | jq -r '.name // empty')
           [[ -n $build_name ]] || { echo "::error::webhook rejected: $response"; exit 1; }
           build_id=${build_name##*/}
