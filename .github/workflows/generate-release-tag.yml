@@ -1,4 +1,4 @@
-name: GCP-RELEASE
+name: GENERATE-RELEASE-TAG
 
 # Manual, QA-gated release: promote a successful QA candidate tag (merged into
 # main) to a stable X.Y.Z release tag (no v prefix). The stable tag deploys to
