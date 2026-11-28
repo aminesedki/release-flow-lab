@@ -4,8 +4,8 @@
 # stays free of shell variables Cloud Build would try to substitute.
 #
 # Version resolution:
-#   - push on a release branch -> 0.0.0-dev.<short-sha>
-#   - push of a tag vMAJOR.MINOR.PATCH -> MAJOR.MINOR.PATCH
+#   - branch push -> 0.0.0-dev.<short-sha>
+#   - push of a stable tag MAJOR.MINOR.PATCH -> that version; RC tags -> version with -rc.N
 #
 # Build progress and logs show up as a check on the commit (include_build_logs
 # on the trigger: status transitions, start/end times, log output + console link).
@@ -17,6 +17,17 @@ options:
   logging: GCS_ONLY
 
 steps:
+  - name: alpine/git:latest
+    entrypoint: sh
+    env:
+      - '_ENV=${_ENV}'
+      - '_GITHUB_OWNER=${_GITHUB_OWNER}'
+      - '_GITHUB_REPO=${_GITHUB_REPO}'
+      - 'COMMIT_SHA=${COMMIT_SHA}'
+      - 'TAG_NAME=${TAG_NAME}'
+    args:
+      - scripts/validate-qa-tag.sh
+
   - name: gcr.io/cloud-builders/docker
     entrypoint: bash
     env:

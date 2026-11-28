@@ -1,22 +1,16 @@
 # Release flow
 
 ```
-feat/*, fix/*, docs/*, chore/*, ... ─PR→ rc/dv ─PR→ rc/qa ─PR→ main
-        (deploy dv via Cloud Build)   (qa)     (np)      (pd + tags)
+any branch/tag -> dv; candidate tag -> qa; stable tag X.Y.Z -> pd
 ```
 
-## Build once, promote the image
+## Deploy paths
 
-The dv build is the only image build in the promote chain. When `rc/qa` is
-pushed, the Cloud Build trigger runs `cloudbuild-promote.yaml`
-(`scripts/cb-promote.sh`): it reads the image **currently serving the previous
-environment** and deploys that exact image, without rebuilding. Promotions
-always carry the validated artifact, and every deploy ends with a smoke test
-(`scripts/cb-smoke.sh`: `/health` must return `status: ok`, `/version` a
-non-empty version; a failure reddens the commit check).
-
-Production releases still rebuild from the tag source with `APP_VERSION=X.Y.Z`
-baked in (same code, version metadata only).
+Any branch or tag push builds and deploys to dv. A candidate tag such as
+`1.4.0-rc.1` builds and deploys to QA only if its commit is reachable from
+`rc/dv` or `main`. Stable numeric tags (`1.4.0`, no `v` prefix) deploy to pd
+when its billing link is available. Every deployment runs a smoke test
+(`scripts/cb-smoke.sh`) that checks `/health` and `/version`.
 
 ## Monitoring
 
@@ -29,7 +23,7 @@ environment registries (`containerscanning` API).
 
 - `./scripts/release.sh --dry-run` — preview the computed version and changelog
   without committing or tagging.
-- `./scripts/rollback.sh <dv|qa|np|pd> <X.Y.Z>` — roll an environment to a
+- `./scripts/rollback.sh <dv|qa|pd> <X.Y.Z>` — roll an environment to a
   released image `app:X.Y.Z` and verify `/version`.
 - Terraform static checks run on PRs touching `infra/**`:
   `terraform fmt -check -recursive` + `terraform validate` per stack
@@ -40,8 +34,8 @@ environment registries (`containerscanning` API).
 | Branch       | Role                                    | Deployed to | Cloud Build trigger |
 |--------------|-----------------------------------------|-------------|---------------------|
 | `rc/dv`      | integration of work branches            | dv          | push to `rc/dv`     |
-| `rc/qa`      | promotion of dv (release candidate QA)  | qa          | push to `rc/qa`     |
-| `main`       | production release source               | pd          | tags `vX.Y.Z` only  |
+| `rc/qa`      | QA staging / promotion branch           | qa          | QA candidate tags only |
+| `main`       | production release source               | pd          | stable tags `X.Y.Z` only |
 | `hotfix/*`   | urgent fixes proposed directly to main  | none directly | merged to main, then released by tag |
 
 ## Merge rules (enforced by CI + GitHub rulesets)
@@ -58,37 +52,55 @@ environment registries (`containerscanning` API).
 
 ## Versions and tags
 
-Semver `MAJOR.MINOR.PATCH`:
+Stable release tags are `MAJOR.MINOR.PATCH`; QA candidate tags are
+`MAJOR.MINOR.PATCH-rc.N` (neither uses a `v` prefix):
 
 - `BREAKING CHANGE` or `!` → bump MAJOR
 - `feat:` → bump MINOR
 - anything else (`fix:`, `docs:`, `chore:`, ...) → bump PATCH
 
-The bump considers all commits since the previous tag. If an unreleased
+The bump considers all commits since the previous stable tag. If an unreleased
 `feat:` is already on `main`, a hotfix release can still be a MINOR bump rather
 than a PATCH bump.
 
 ### Releasing
 
-From `main`, up to date and with a clean tree:
+For a local full release from `main`, with an up-to-date clean tree:
 
 ```bash
 ./scripts/release.sh            # computes next version from commits
 ./scripts/release.sh 1.2.3      # or force a version
 ```
 
-The script:
+The local script:
 
 1. computes the next semver from Conventional Commits since the last tag
 2. updates `pyproject.toml`, `uv.lock` and `CHANGELOG.md`
-3. creates annotated tag `vX.Y.Z` on `main` and pushes
+3. creates annotated stable tag `X.Y.Z` on `main` and pushes
 4. creates the GitHub Release with the changelog section as notes
 
-Tag push also triggers the **prod Cloud Build build** (`release-…-pd`),
-so `pd` runs the exact tagged version. Prod deploys **tagged releases only**
-(no deploy on plain `main` pushes). Create tags with `scripts/release.sh`; only
-`vMAJOR.MINOR.PATCH` tags trigger production, and release tags cannot be deleted
-through normal pushes.
+The local script does not verify QA. For the gated path, use the manual
+**Release tag generator** workflow from the Actions tab on `main`, after QA
+passes and the candidate commit has been promoted into `main`. Supply the QA
+candidate tag; the workflow verifies its successful QA check and main ancestry,
+calculates the next stable version from existing tags/commits, and creates the
+no-v stable tag and GitHub Release. It does not run automatically. Release tags
+cannot be deleted through normal pushes.
+
+### QA candidate tags and manual release generation
+
+Create a candidate tag on a commit reachable from `rc/dv` or `main`:
+
+```bash
+git tag -a 1.4.0-rc.1 <commit-sha> -m "QA candidate 1.4.0-rc.1"
+git push origin 1.4.0-rc.1
+```
+
+The candidate deploys to dv and QA. The QA pipeline validates that the tag's
+commit is reachable from `rc/dv` or `main`. After QA passes, promote the
+candidate through `rc/qa` into `main`, then manually run **Release tag
+generator** from the Actions tab on `main` with the candidate tag. It verifies
+QA success and main ancestry before calculating the next stable version.
 
 ## Hotfixes
 
@@ -97,7 +109,7 @@ Bypass the rc chain for urgent fixes:
 1. `git switch -c hotfix/<ticket>-<desc> main`
 2. commit the fix (+ test updates), push, PR `hotfix/*` -> `main`
    (the only allowed targets for `hotfix/*` are `main`)
-3. after CI passes and merge: `./scripts/release.sh` — a `fix:` bumps PATCH
+3. after CI passes and merge: run the manual Release tag generator — a `fix:` bumps PATCH
    when there are no unreleased `feat:` or breaking commits since the last tag;
    tag and release to `pd`
 
