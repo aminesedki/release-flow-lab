@@ -53,10 +53,10 @@ hotfix/* ---------------------------------------------------------------------> 
 | Environment | Project | Deploy source |
 |---|---|---|
 | `dv` | `aminesedki-rf2-dv` | any branch or tag |
-| `qa` | `aminesedki-rf2-qa` | candidate tags `MAJOR.MINOR.PATCH-rc.N` from `rc/dv` or `main` |
+| `qa` | `aminesedki-rf2-qa` | candidate tags `MAJOR.MINOR.PATCH-rc.N` from `rc/qa` or `main` |
 | `pd` | `aminesedki-rf2-pd` | stable tag `MAJOR.MINOR.PATCH` only (billing pending) |
 
-Changes are integrated through PRs. Any branch or tag push can preview in dv; PR checks enforce branch direction, conventional titles and tests. Candidate tags can be created on commits reachable from `rc/dv` or `main` and deploy to QA. `main` accepts promotion PRs from `rc/qa` or urgent `hotfix/*` branches.
+Changes are integrated through PRs. Any branch or tag push can preview in dv; PR checks enforce branch direction, conventional titles and tests. Candidate tags can be created on commits reachable from `rc/qa` or `main` and deploy to QA. `main` accepts promotion PRs from `rc/qa` or urgent `hotfix/*` branches.
 
 Preview a local release from clean, up-to-date `main`:
 
@@ -72,7 +72,7 @@ For urgent production fixes, branch from `main` as `hotfix/<ticket>-<desc>`, PR 
 
 ### Build and deployment visibility
 
-Cloud Build runs in the dedicated `aminesedki-rf2-devops` project. The dv trigger builds and pushes images for any branch or tag. A candidate tag such as `1.4.0-rc.1` deploys to QA only if its commit is reachable from `rc/dv` or `main`. After QA passes and the candidate is promoted through `rc/qa` into `main`, manually dispatch Release tag generator to create a stable `1.4.0` tag (no `v` prefix). Stable tags deploy to pd when pd billing is enabled. Every deployment runs smoke checks against `/health` and `/version`.
+Cloud Build runs in the dedicated `aminesedki-rf2-devops` project. The dv trigger builds and pushes images for any branch or tag. A candidate tag such as `1.4.0-rc.1` deploys to QA only if its commit is reachable from `rc/qa` or `main`. After QA passes and the candidate is promoted through `rc/qa` into `main`, manually dispatch Release tag generator to create a stable `1.4.0` tag (no `v` prefix). Stable tags deploy to pd when pd billing is enabled. Every deployment runs smoke checks against `/health` and `/version`.
 
 Each build appears as a native GitHub check run with status, start/end times, build-log output and a Cloud Build console link. The GitHub Deployments page mirrors those check runs with status, live service URL and build link. Release images are tagged `app:X.Y.Z` to support rollbacks.
 
