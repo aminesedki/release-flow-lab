@@ -1,14 +1,16 @@
 name: GCP-DEPLOY
 
-# Single manual entry point of the release flow. This job only dispatches a
-# Cloud Build webhook trigger; every check, git operation and deploy runs in
-# Cloud Build (infra/devops/main.tf, scripts/cb-*.sh).
+# Single manual entry point of the release flow. The job authenticates to GCP
+# with Workload Identity Federation (OIDC, no keys or secrets), starts a manual
+# Cloud Build trigger, waits for the build and reports its log and a summary.
+# Every check, git operation and deploy runs in Cloud Build
+# (infra/devops/main.tf, scripts/cb-*.sh).
 #
 #   deploy-dv   ref = any branch/tag            -> deploy to dv
 #   deploy-qa   ref = rc/dv (default)           -> fast-forward rc/qa, deploy to qa
 #               ref = rc/qa                     -> redeploy rc/qa (after a hotfix)
-#   release     ref = optional X.Y.Z override   -> tag the QA-tested rc/qa commit
-#   deploy-pd   ref = X.Y.Z                     -> approval, deploy to pd, fast-forward main
+#   release     ref = optional X.Y.Z override   -> tag the QA-tested rc/qa commit + its image
+#   deploy-pd   ref = X.Y.Z                     -> approval, deploy the QA image, fast-forward main
 on:
   workflow_dispatch:
     inputs:
@@ -25,12 +27,22 @@ on:
 
 permissions:
   contents: read
+  id-token: write # OIDC token for Workload Identity Federation
+
+concurrency:
+  group: gcp-deploy-${{ inputs.action }}
+  cancel-in-progress: false
+
+env:
+  PROJECT: aminesedki-rf2-devops
+  REGION: europe-west9
 
 jobs:
-  dispatch:
+  run:
     runs-on: ubuntu-latest
+    timeout-minutes: 120 # deploy-pd waits for approval
     steps:
-      - name: Resolve target
+      - name: Resolve trigger
         id: target
         env:
           ACTION: ${{ inputs.action }}
@@ -39,38 +51,114 @@ jobs:
           set -euo pipefail
           semver='^[0-9]+\.[0-9]+\.[0-9]+$'
           case "$ACTION" in
-            deploy-dv) target=DV; REF=${REF:-rc/dv}; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+            deploy-dv) trigger=manual-release-flow-lab-dv; subs="_GIT_REF=${REF:-rc/dv}" ;;
             deploy-qa)
               REF=${REF:-rc/dv}
               [[ $REF =~ ^rc/(dv|qa)$ ]] || { echo "::error::deploy-qa takes rc/dv or rc/qa"; exit 1; }
-              target=QA; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+              trigger=manual-release-flow-lab-qa; subs="_GIT_REF=$REF" ;;
             release)
               [[ -z $REF || $REF =~ $semver ]] || { echo "::error::release takes an optional X.Y.Z (no v)"; exit 1; }
-              target=RELEASE; body=$(jq -nc --arg v "$REF" '{version:$v}') ;;
+              trigger=release-tag-release-flow-lab; subs="_VERSION=$REF" ;;
             deploy-pd)
               [[ $REF =~ $semver ]] || { echo "::error::deploy-pd takes a stable tag X.Y.Z"; exit 1; }
-              target=PD; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+              trigger=manual-release-flow-lab-pd; subs="_GIT_REF=$REF" ;;
           esac
-          echo "target=$target" >> "$GITHUB_OUTPUT"
-          echo "body=$body" >> "$GITHUB_OUTPUT"
+          [[ $subs != *,* ]] || { echo "::error::ref must not contain commas"; exit 1; }
+          echo "trigger=$trigger" >> "$GITHUB_OUTPUT"
+          echo "subs=$subs" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch Cloud Build webhook
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DISPATCH_SA }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Run Cloud Build
+        id: build
         env:
-          WEBHOOK_URL: ${{ vars[format('WEBHOOK_URL_{0}', steps.target.outputs.target)] }}
-          WEBHOOK_KEY: ${{ secrets[format('WEBHOOK_KEY_{0}', steps.target.outputs.target)] }}
-          CB_API_KEY: ${{ secrets.CB_API_KEY }}
-          BODY: ${{ steps.target.outputs.body }}
-          ACTION: ${{ inputs.action }}
+          TRIGGER: ${{ steps.target.outputs.trigger }}
+          SUBS: ${{ steps.target.outputs.subs }}
         run: |
           set -euo pipefail
-          [[ -n $WEBHOOK_URL && -n $WEBHOOK_KEY ]] || { echo "::error::webhook not configured for $ACTION"; exit 1; }
-          trigger_name=$(basename "$WEBHOOK_URL" | cut -d: -f1)
-          project_id=$(echo "$WEBHOOK_URL" | sed -n 's|.*projects/\([^/]*\)/locations.*|\1|p')
-          response=$(curl -sS -X POST -H "Content-type: application/json" -d "$BODY" \
-            "$WEBHOOK_URL?key=$CB_API_KEY&secret=$WEBHOOK_KEY&trigger=$trigger_name&projectId=$project_id")
-          [[ $response != *'"error"'* ]] || { echo "::error::webhook rejected: $response"; exit 1; }
-          echo "Webhook accepted: $ACTION $BODY"
-          echo "Cloud Build history: https://console.cloud.google.com/cloud-build/builds;region=europe-west9?project=$project_id"
-          if [[ $ACTION == deploy-pd ]]; then
-            echo "::notice::pd build waits for approval: approve it in the Cloud Build console (or gcloud builds approve)"
-          fi
+          id=$(gcloud builds triggers run "$TRIGGER" --project "$PROJECT" --region "$REGION" \
+            --substitutions "$SUBS" --format 'value(metadata.build.id)')
+          [[ -n $id ]] || { echo "::error::trigger $TRIGGER did not start a build"; exit 1; }
+          link="https://console.cloud.google.com/cloud-build/builds;region=$REGION/$id?project=$PROJECT"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "link=$link" >> "$GITHUB_OUTPUT"
+          echo "Started $TRIGGER ($SUBS): $link"
+
+          announced=""
+          while :; do
+            read -r status approval < <(gcloud builds describe "$id" --project "$PROJECT" --region "$REGION" \
+              --format 'value(status,approval.state)')
+            case "$status" in
+              SUCCESS|FAILURE|INTERNAL_ERROR|TIMEOUT|CANCELLED|EXPIRED) break ;;
+            esac
+            if [[ $approval == PENDING && -z $announced ]]; then
+              echo "::notice::Build waits for approval: Cloud Build console ($link) or gcloud builds approve $id --project $PROJECT --region $REGION"
+              announced=1
+            fi
+            sleep 10
+          done
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "Build $id finished: $status"
+
+      - name: Build log and summary
+        if: always() && steps.build.outputs.id != ''
+        env:
+          ID: ${{ steps.build.outputs.id }}
+          LINK: ${{ steps.build.outputs.link }}
+          ACTION: ${{ inputs.action }}
+          SUBS: ${{ steps.target.outputs.subs }}
+        run: |
+          set +e -uo pipefail # report even when a grep finds nothing
+          gcloud builds log "$ID" --project "$PROJECT" --region "$REGION" > build.log 2>&1 || true
+          echo "::group::Cloud Build log"; cat build.log; echo "::endgroup::"
+
+          gcloud builds describe "$ID" --project "$PROJECT" --region "$REGION" --format json > build.json
+          status=$(jq -r .status build.json)
+          dur() { # seconds between two RFC3339 timestamps
+            local a b; a=$(date -d "$1" +%s 2>/dev/null) || return; b=$(date -d "$2" +%s 2>/dev/null) || return
+            printf '%dm%02ds' $(( (b - a) / 60 )) $(( (b - a) % 60 ))
+          }
+          total=$(dur "$(jq -r .startTime build.json)" "$(jq -r .finishTime build.json)")
+          icon=$([[ $status == SUCCESS ]] && echo "✅" || echo "❌")
+          version=$(grep -oE 'deploying [0-9a-f]+ as version [^ ]+' build.log | tail -1 | awk '{print $NF}')
+          smoke=$(grep -oE 'SMOKE (OK|FAILED).*' build.log | tail -1)
+          url=$(grep -oE 'Smoke testing https://[^ ]+' build.log | tail -1 | awk '{print $3}')
+          result=$(grep -oE '(rc/qa fast-forwarded[^"]*|main fast-forwarded[^"]*|Created release [0-9.]+|build once: deploying[^"]*|error: .*)' build.log | sed 's/^/- /')
+
+          {
+            echo "## $icon GCP-DEPLOY \`$ACTION\` — $status"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Input | \`$SUBS\` |"
+            echo "| Build | [\`$ID\`]($LINK) |"
+            echo "| Duration | ${total:-n/a} |"
+            [[ -n $version ]] && echo "| Version | \`$version\` |"
+            [[ -n $url ]] && echo "| Service | $url |"
+            [[ -n $smoke ]] && echo "| Smoke test | $smoke |"
+            echo
+            echo "### Steps"
+            echo
+            echo "| Step | Status | Duration |"
+            echo "|---|---|---|"
+            jq -r '.steps[] | [(.id // .args[-1] // .name), (.status // "QUEUED"), (.timing.startTime // ""), (.timing.endTime // "")] | @tsv' build.json |
+              while IFS=$'\t' read -r name st start end; do
+                d=""; [[ -n $start && -n $end ]] && d=$(dur "$start" "$end")
+                echo "| \`${name##*/}\` | $st | ${d:-} |"
+              done
+            if [[ -n $result ]]; then echo; echo "### Result"; echo; echo "$result"; fi
+            echo
+            echo "<details><summary>Last 40 log lines</summary>"
+            echo
+            echo '```'
+            tail -40 build.log
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [[ $status == SUCCESS ]] || { echo "::error::Cloud Build $status: $LINK"; exit 1; }

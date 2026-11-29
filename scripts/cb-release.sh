@@ -5,7 +5,7 @@
 # and smoke-tested). Next version from Conventional Commits since the last
 # stable tag (legacy v tags accepted), unless VERSION_OVERRIDE is set.
 set -euo pipefail
-cd /workspace/app
+cd /workspace/repo
 source scripts/cb-lib.sh
 
 sha=$(git rev-parse HEAD)
@@ -36,9 +36,16 @@ fi
 
 [[ -z $(git tag --list "$version" "v$version") ]] || fail "tag $version already exists"
 
+# build once: the QA image of this commit becomes the release image (pd
+# deploys it by digest); tag it before the git tag so a missing image stops here
+export CLOUDSDK_BILLING_QUOTA_PROJECT="$_QA_PROJECT"
+gcloud artifacts docker images describe "$_QA_IMAGES/app:sha-$sha" --format 'value(image_summary.digest)' >/dev/null ||
+  fail "no QA image $_QA_IMAGES/app:sha-$sha: redeploy QA (deploy-qa ref=rc/qa) first"
+
 echo "QA-tested rc/qa commit: $short"
 echo "Latest stable tag: ${last_tag:-none}"
 echo "Creating stable tag: $version"
+gcloud artifacts docker tags add "$_QA_IMAGES/app:sha-$sha" "$_QA_IMAGES/app:$version" --quiet
 git -c user.name="release-flow-lab release" -c user.email="${_TAGGER_EMAIL}" \
   tag -a "$version" "$sha" -m "Release $version"
 git push --quiet origin "refs/tags/$version"

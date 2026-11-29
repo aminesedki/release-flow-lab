@@ -5,9 +5,15 @@ set -euxo pipefail
 IMAGE=$(cat /workspace/image.env)
 
 # APP_VERSION is baked into the image at build time (ARG APP_VERSION in the
-# Dockerfile) — no service-level env override, so rollbacks report the image's
-# own version.
+# Dockerfile). pd deploys the QA-built image (build once), so the release
+# version is set on the revision instead; other deploys drop any override so
+# the baked version shows. scripts/rollback.sh sets it the same way.
 export CLOUDSDK_BILLING_QUOTA_PROJECT="$_PROJECT"
+if [ "${_MODE:-}" = release ]; then
+  version_flag="--update-env-vars=APP_VERSION=$(cat /workspace/version)"
+else
+  version_flag="--remove-env-vars=APP_VERSION"
+fi
 
 # concurrent deploys to the same service can conflict; retry a few times
 attempt=1
@@ -18,6 +24,7 @@ while :; do
       --region "$_REGION" \
       --service-account "$_RUNTIME_SA" \
       --allow-unauthenticated \
+      "$version_flag" \
       --quiet; then
     break
   fi

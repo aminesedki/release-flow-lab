@@ -7,6 +7,8 @@
 - ci: PR and push checks (branch policy, PR title, pytest, terraform fmt/validate) run in Cloud Build (`cloudbuild-ci.yaml`); the GitHub runner workflows are removed and the rulesets require `ci-pr-release-flow-lab`
 - chore: remove the local `scripts/release.sh` (releases run in Cloud Build)
 - docs: handbook rewritten for the GCP-DEPLOY flow; `rc/dv` is the default branch
+- feat(ci): GCP-DEPLOY authenticates with Workload Identity Federation and runs manual triggers (webhooks, webhook secrets and the API key removed); it waits for the build and publishes the Cloud Build log and a run summary
+- feat(ci): build once: release tags the QA-tested image `X.Y.Z`, pd deploys it by digest
 
 ## [1.5.0] - 2026-11-29
 

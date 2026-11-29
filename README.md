@@ -57,11 +57,14 @@ X.Y.Z  --(GCP-DEPLOY deploy-pd, approval)-> pd, main fast-forwards to the tag
 | `qa` | `aminesedki-rf2-qa` | GCP-DEPLOY `deploy-qa` (`rc/qa`, fast-forwarded from `rc/dv`) |
 | `pd` | `aminesedki-rf2-pd` | GCP-DEPLOY `deploy-pd` with a QA-tested stable tag (billing pending) |
 
-GCP-DEPLOY is the only manual entry point; its GitHub job just dispatches a
-Cloud Build webhook trigger in `aminesedki-rf2-devops`, where every check, git
+GCP-DEPLOY is the only manual entry point. Its GitHub job authenticates to GCP
+with Workload Identity Federation (OIDC, no keys or stored secrets), starts a
+manual Cloud Build trigger in `aminesedki-rf2-devops` and waits for it; every check, git
 operation (fast-forwards, tags, releases) and deploy runs. Each deploy ends with
 a smoke test and a `deploy/<env>` commit status linking to the build log.
-Images of stable versions are also tagged `app:X.Y.Z` for rollbacks.
+Builds happen once: `release` tags the image QA tested as `app:X.Y.Z`, and
+`deploy-pd` deploys that exact image by digest (the release version is set on
+the pd revision).
 
 Hotfixes go `hotfix/*` → PR into `rc/qa` → redeploy QA → release → deploy-pd,
 then back-merge `rc/qa` into `rc/dv`. Details: [`docs/RELEASE_FLOW.md`](docs/RELEASE_FLOW.md).
@@ -80,7 +83,7 @@ Each case below also shows the CLI equivalent.
 | Redeploy QA as is / after a hotfix | `deploy-qa` | `rc/qa` | rc/qa deployed to qa, no branch move |
 | Release (next SemVer) | `release` | *(empty)* | tag `X.Y.Z` + GitHub Release on the QA-tested rc/qa commit |
 | Release with a forced version | `release` | `2.0.0` | same, with that version |
-| Deploy to production | `deploy-pd` | `1.4.0` | waits for approval, deploys to pd, fast-forwards main |
+| Deploy to production | `deploy-pd` | `1.4.0` | waits for approval, deploys the QA-tested image to pd, fast-forwards main |
 | Roll back production | `deploy-pd` | an older `X.Y.Z` | not possible (main cannot go back): use `scripts/rollback.sh pd X.Y.Z` |
 
 **1. Feature work → dv**
@@ -147,13 +150,16 @@ gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-pd -f ref=<new X.Y.Z>
 **6. Rollback**
 
 ```bash
-./scripts/rollback.sh pd 1.3.0   # redeploys image app:1.3.0, checks /version
+./scripts/rollback.sh pd 1.6.0   # redeploys release image app:1.6.0 by digest, checks /version
 ```
 
-**Following a run:** the Actions log prints the Cloud Build history link; when
-the build ends, the commit shows a `deploy/<env>` status with the duration and
-a link to the build log. A failed build posts no status: check the Cloud Build
-history (`gcloud builds list --project aminesedki-rf2-devops --region europe-west9`).
+**Following a run:** the GCP-DEPLOY job waits for the Cloud Build build (for
+`deploy-pd`, it shows a notice while the build waits for approval). When the
+build ends, the job prints the full Cloud Build log (collapsed group) and
+writes a run summary: status, build link, duration, deployed version, service
+URL, smoke test result, per-step status and duration, what moved (fast-forwards,
+release) and the last 40 log lines. The job fails when the build fails. Deploys
+also post a `deploy/<env>` commit status with the duration and log link.
 
 CI also runs in Cloud Build (`cloudbuild-ci.yaml`): every PR gets one check, `ci-pr-release-flow-lab`, covering branch direction, PR title, pytest and terraform fmt/validate.
 
