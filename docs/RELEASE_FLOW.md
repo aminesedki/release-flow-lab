@@ -8,7 +8,8 @@ tag X.Y.Z          --(GCP-DEPLOY deploy-pd, approval)-->  pd, then main fast-for
 ```
 
 Everything after the PR merge is a manual **GCP-DEPLOY** run (Actions tab).
-The GitHub job only dispatches a Cloud Build webhook trigger in
+The GitHub job authenticates with Workload Identity Federation (no keys), starts
+a manual Cloud Build trigger in
 `aminesedki-rf2-devops`; all checks, git operations and deploys run in Cloud
 Build (`infra/devops/main.tf`, `scripts/cb-*.sh`).
 
@@ -63,7 +64,7 @@ History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
 ## CI (Cloud Build)
 
-Nothing runs on GitHub runners except the GCP-DEPLOY dispatcher.
+Nothing runs on GitHub runners except GCP-DEPLOY, which starts and follows Cloud Build.
 `cloudbuild-ci.yaml` runs in the devops project:
 
 | Trigger | When | Steps |
@@ -103,9 +104,12 @@ Artifact Analysis vulnerability scanning is enabled for pushed images.
 
 ## Rollback
 
-Stable versions are pushed as `app:<X.Y.Z>` in addition to the unique build
-tag. `APP_VERSION` is baked into the image, so a rollback reports the
-rolled-back version.
+Build once: every GCP-DEPLOY build also tags its image `sha-<commit>`. The
+`release` step tags the QA image of the released commit `app:X.Y.Z` (qa
+registry), and `deploy-pd` deploys that exact image by digest, setting
+`APP_VERSION=X.Y.Z` on the revision (the image itself carries the QA version).
+`rollback.sh` deploys a release image by digest and sets `APP_VERSION` the same
+way; dv/qa deploys drop the override, so they report the version baked in.
 
 ```bash
 ./scripts/rollback.sh <dv|qa|pd> <X.Y.Z>

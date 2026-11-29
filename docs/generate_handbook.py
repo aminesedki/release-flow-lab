@@ -52,8 +52,8 @@ table(["Env","Project","Deployed by"],[["dv","aminesedki-rf2-dv","every branch/t
 
 # 2
 h1("2. GCP-DEPLOY")
-p("GCP-DEPLOY (Actions tab) is the single manual entry point. Its GitHub job only dispatches a Cloud Build webhook trigger in aminesedki-rf2-devops; every check, git operation (fast-forwards, tags, releases) and deploy runs in Cloud Build.")
-table(["action","ref","Cloud Build does"],[["deploy-dv","any branch/tag (default rc/dv)","deploy that ref to dv"],["deploy-qa","rc/dv (default)","fast-forward rc/qa to rc/dv, deploy rc/qa to qa"],["deploy-qa","rc/qa","redeploy rc/qa as is (after a hotfix)"],["release","optional X.Y.Z","tag the current rc/qa commit X.Y.Z + GitHub Release"],["deploy-pd","X.Y.Z","wait for approval, deploy to pd, fast-forward main to the tag"]],[24*mm,48*mm,97*mm])
+p("GCP-DEPLOY (Actions tab) is the single manual entry point. Its GitHub job authenticates with Workload Identity Federation (no keys or secrets), starts a manual Cloud Build trigger in aminesedki-rf2-devops, waits for it and publishes the build log and a run summary; every check, git operation (fast-forwards, tags, releases) and deploy runs in Cloud Build.")
+table(["action","ref","Cloud Build does"],[["deploy-dv","any branch/tag (default rc/dv)","deploy that ref to dv"],["deploy-qa","rc/dv (default)","fast-forward rc/qa to rc/dv, deploy rc/qa to qa"],["deploy-qa","rc/qa","redeploy rc/qa as is (after a hotfix)"],["release","optional X.Y.Z","tag the current rc/qa commit X.Y.Z + GitHub Release"],["deploy-pd","X.Y.Z","wait for approval, deploy the QA-tested image (by digest) to pd, fast-forward main"]],[24*mm,48*mm,97*mm])
 h2("Gates")
 bullets(["deploy-qa refuses when rc/qa has commits that are not in rc/dv (hotfix not back-merged): no merge, no force push.","release requires a successful deploy/qa commit status on the rc/qa commit: that exact commit was deployed to QA and passed the smoke test.","deploy-pd requires a stable tag whose commit passed QA and that main can fast-forward to; the build waits for approval.","Every deploy ends with a smoke test (/health + /version) and a deploy/<env> commit status with duration and build-log link."])
 h2("CLI equivalents")
@@ -78,22 +78,22 @@ code(["git switch -c hotfix/<ticket>-<desc> origin/rc/qa","# fix + tests; PR hot
 p("The back-merge keeps rc/qa contained in rc/dv, so the next deploy-qa can fast-forward again.")
 h2("Rollback")
 code(["./scripts/rollback.sh pd 1.4.0","./scripts/rollback.sh qa 1.4.0"])
-p("Stable versions are pushed as app:X.Y.Z. APP_VERSION is baked into the image, so a rollback reports the rolled-back version. main cannot move backwards: production rollbacks use rollback.sh, not deploy-pd. Terraform ignores the image field because Cloud Build owns deployments.")
+p("Build once: the release step tags the QA-tested image app:X.Y.Z and pd deploys that exact image by digest, with APP_VERSION=X.Y.Z set on the revision. rollback.sh redeploys a release image by digest the same way. main cannot move backwards: production rollbacks use rollback.sh, not deploy-pd. Terraform ignores the image field because Cloud Build owns deployments.")
 
 # 6
 h1("6. CI and visibility")
 table(["Trigger","When","Runs"],[["ci-pr-release-flow-lab","every PR push","branch policy, PR title, pytest, terraform fmt/validate"],["ci-push-release-flow-lab","push to rc/dv, rc/qa, main","pytest, terraform fmt/validate"],["deploy-/release-release-flow-lab-dv","every branch / tag push","build + deploy to dv"],["manual-release-flow-lab-<env>","GCP-DEPLOY deploy-*","gates, build, deploy, smoke, status"],["release-tag-release-flow-lab","GCP-DEPLOY release","QA gate, tag, GitHub Release"]],[52*mm,42*mm,75*mm])
-bullets(["Nothing runs on GitHub runners except the GCP-DEPLOY dispatcher.","Automatic builds appear as native GitHub check runs with logs and a console link; GCP-DEPLOY builds post a deploy/<env> commit status.","Build logs are stored in the devops project's cloudbuild-logs bucket.","Builds use the github-token Secret Manager secret (admin token) to clone, fast-forward, tag and post statuses."])
+bullets(["Nothing runs on GitHub runners except GCP-DEPLOY, which starts and follows Cloud Build (run summary with status, duration, version, steps and log tail).","Automatic builds appear as native GitHub check runs with logs and a console link; GCP-DEPLOY builds post a deploy/<env> commit status.","Build logs are stored in the devops project's cloudbuild-logs bucket.","Builds use the github-token Secret Manager secret (admin token) to clone, fast-forward, tag and post statuses."])
 
 # 7
 h1("7. Terraform layout")
-table(["Stack","Owns","State"],[["infra/devops","Cloud Build triggers/SAs, webhooks, cross-project IAM, env registries, logs, monitoring","gs://aminesedki-rf2-devops-tfstate/devops"],["infra/app","Cloud Run API/service, runtime SA, public invoker per env","gs://aminesedki-rf2-devops-tfstate/app/<env>"]],[35*mm,92*mm,48*mm])
+table(["Stack","Owns","State"],[["infra/devops","Cloud Build triggers/SAs, WIF pool for GitHub, cross-project IAM, env registries, logs, monitoring","gs://aminesedki-rf2-devops-tfstate/devops"],["infra/app","Cloud Run API/service, runtime SA, public invoker per env","gs://aminesedki-rf2-devops-tfstate/app/<env>"]],[35*mm,92*mm,48*mm])
 code(["# app, one environment at a time","cd infra/app","terraform init -reconfigure -backend-config=envs/dv/backend.tf","terraform plan -var-file=envs/dv/terraform.tfvars","terraform apply -var-file=envs/dv/terraform.tfvars","","# devops, one state for all configured environments","cd infra/devops","terraform init -reconfigure","terraform plan -var-file=terraform.tfvars","terraform apply -var-file=terraform.tfvars"])
 p("Each environment's manual_mode (any, promote, release) and approval flag in infra/devops/terraform.tfvars define what its GCP-DEPLOY build does. pd is commented out until billing is linked; the active environments are dv and qa.")
 
 # 8
 h1("8. Monitoring and security")
-bullets(["Uptime checks call /health every 60 seconds from three regions; email alerts fire after five minutes of failures.","Artifact Analysis scanning is enabled for pushed images.","Webhook triggers need a per-trigger secret plus a Cloud Build-restricted API key; no service account keys are used.","The release and CI service accounts have no deploy permissions; each environment has its own build SA.","Cloud Run is public in this lab; add authentication or a gateway if it should not be publicly reachable."])
+bullets(["Uptime checks call /health every 60 seconds from three regions; email alerts fire after five minutes of failures.","Artifact Analysis scanning is enabled for pushed images.","GitHub Actions authenticates with Workload Identity Federation restricted to the GCP-DEPLOY workflow; no keys or stored secrets.","The release and CI service accounts have no deploy permissions; each environment has its own build SA.","Cloud Run is public in this lab; add authentication or a gateway if it should not be publicly reachable."])
 
 # 9
 h1("9. Troubleshooting")
