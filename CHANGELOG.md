@@ -8,6 +8,7 @@
 - chore: remove the local `scripts/release.sh` (releases run in Cloud Build)
 - docs: handbook rewritten for the GCP-DEPLOY flow; `rc/dv` is the default branch
 - feat(ci): GCP-DEPLOY authenticates with Workload Identity Federation and runs manual triggers (webhooks, webhook secrets and the API key removed); it waits for the build and publishes the Cloud Build log and a run summary
+- feat(ci): main is the source of truth for GCP-DEPLOY: WIF only accepts the workflow from main, builds run main's gate scripts, triggers fix everything but the ref
 - feat(ci): build once: release tags the QA-tested image `X.Y.Z`, pd deploys it by digest
 
 ## [1.5.0] - 2026-11-29

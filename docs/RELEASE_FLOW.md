@@ -35,6 +35,16 @@ Gates:
   approval (Cloud Build console > History > Approve, or
   `gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9`).
 
+Guards against a wrong branch or workflow:
+
+- GCP-DEPLOY must run from `main` (source of truth): the Workload Identity
+  provider only accepts `gcp-deploy.yml@refs/heads/main`, so a workflow edited
+  on another branch cannot authenticate.
+- The builds run the gate scripts fetched from `main` (`/workspace/scripts`),
+  never the scripts of the ref being deployed.
+- Mode, projects and images are fixed in each trigger: a run can only choose
+  the ref (or the release version), and the gates validate it.
+
 Every deploy ends with a smoke test (`scripts/cb-smoke.sh`: `/health` +
 `/version`) and, for GCP-DEPLOY builds, a `deploy/<env>` commit status with the
 duration and a Cloud Build log link. If a step fails, no status is posted.

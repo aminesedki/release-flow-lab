@@ -6,6 +6,10 @@ name: GCP-DEPLOY
 # Every check, git operation and deploy runs in Cloud Build
 # (infra/devops/main.tf, scripts/cb-*.sh).
 #
+# Source of truth: run it from main ("Use workflow from: main"). GCP only
+# accepts this workflow as defined on main, and the builds run the scripts of
+# main; the ref input still selects the app code to deploy.
+#
 #   deploy-dv   ref = any branch/tag            -> deploy to dv
 #   deploy-qa   ref = rc/dv (default)           -> fast-forward rc/qa, deploy to qa
 #               ref = rc/qa                     -> redeploy rc/qa (after a hotfix)
@@ -42,6 +46,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120 # deploy-pd waits for approval
     steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run GCP-DEPLOY from main (Use workflow from: main). Got ${GITHUB_REF}."
+          exit 1
+
       - name: Resolve trigger
         id: target
         env:

@@ -54,15 +54,17 @@ table(["Env","Project","Deployed by"],[["dv","aminesedki-rf2-dv","every branch/t
 h1("2. GCP-DEPLOY")
 p("GCP-DEPLOY (Actions tab) is the single manual entry point. Its GitHub job authenticates with Workload Identity Federation (no keys or secrets), starts a manual Cloud Build trigger in aminesedki-rf2-devops, waits for it and publishes the build log and a run summary; every check, git operation (fast-forwards, tags, releases) and deploy runs in Cloud Build.")
 table(["action","ref","Cloud Build does"],[["deploy-dv","any branch/tag (default rc/dv)","deploy that ref to dv"],["deploy-qa","rc/dv (default)","fast-forward rc/qa to rc/dv, deploy rc/qa to qa"],["deploy-qa","rc/qa","redeploy rc/qa as is (after a hotfix)"],["release","optional X.Y.Z","tag the current rc/qa commit X.Y.Z + GitHub Release"],["deploy-pd","X.Y.Z","wait for approval, deploy the QA-tested image (by digest) to pd, fast-forward main"]],[24*mm,48*mm,97*mm])
+h2("Run it from main")
+p("Use workflow from must be main: GCP only accepts GCP-DEPLOY as defined on main, and the builds run the gate scripts of main. The ref input still picks the app code to deploy. Pipeline changes take effect once they reach main (after QA, release and deploy-pd). Each trigger fixes its mode, projects and images; a run only chooses the ref.")
 h2("Gates")
 bullets(["deploy-qa refuses when rc/qa has commits that are not in rc/dv (hotfix not back-merged): no merge, no force push.","release requires a successful deploy/qa commit status on the rc/qa commit: that exact commit was deployed to QA and passed the smoke test.","deploy-pd requires a stable tag whose commit passed QA and that main can fast-forward to; the build waits for approval.","Every deploy ends with a smoke test (/health + /version) and a deploy/<env> commit status with duration and build-log link."])
 h2("CLI equivalents")
-code(["gh workflow run GCP-DEPLOY -f action=deploy-dv -f ref=feat/my-change","gh workflow run GCP-DEPLOY -f action=deploy-qa -f ref=rc/dv","gh workflow run GCP-DEPLOY -f action=release              # or -f ref=2.0.0","gh workflow run GCP-DEPLOY -f action=deploy-pd -f ref=1.5.0","gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9"])
+code(["gh workflow run GCP-DEPLOY --ref main -f action=deploy-dv -f ref=feat/my-change","gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/dv","gh workflow run GCP-DEPLOY --ref main -f action=release              # or -f ref=2.0.0","gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=1.5.0","gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9"])
 
 # 3
 h1("3. Branch rules and PRs")
 table(["PR target","Allowed source"],[["rc/dv","feat/*, fix/*, docs/*, chore/*, refactor/*, perf/*, ci/*, test/*, build/*, dependabot/*, rc/qa (back-merge)"],["rc/qa","hotfix/* only"],["main","no PRs: fast-forwarded by deploy-pd"]],[35*mm,134*mm])
-bullets(["rc/dv is the default branch. Protected branches require a PR, one approval and the Cloud Build check ci-pr-release-flow-lab; force pushes and deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint. The title is read when the check runs: after a title-only edit, re-run it.","rc/qa and main are moved by Cloud Build with fast-forward pushes only."])
+bullets(["main is the default branch (pick rc/dv as PR base). Protected branches require a PR, one approval and the Cloud Build check ci-pr-release-flow-lab; force pushes and deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint. The title is read when the check runs: after a title-only edit, re-run it.","rc/qa and main are moved by Cloud Build with fast-forward pushes only."])
 h2("Develop")
 code(["git switch -c feat/<ticket>-<desc> origin/rc/dv","git commit -m 'feat(scope): summary' && git push -u origin HEAD","# dv auto-deploys the branch; open a PR into rc/dv and merge it"])
 
@@ -74,7 +76,7 @@ bullets(["The release build refuses if QA has not passed on the rc/qa commit, if
 # 5
 h1("5. Hotfix and rollback")
 h2("Hotfix")
-code(["git switch -c hotfix/<ticket>-<desc> origin/rc/qa","# fix + tests; PR hotfix/* -> rc/qa, merge","gh workflow run GCP-DEPLOY -f action=deploy-qa -f ref=rc/qa","gh workflow run GCP-DEPLOY -f action=release","gh workflow run GCP-DEPLOY -f action=deploy-pd -f ref=<new X.Y.Z>","# then PR rc/qa -> rc/dv with a merge commit (not squash)"])
+code(["git switch -c hotfix/<ticket>-<desc> origin/rc/qa","# fix + tests; PR hotfix/* -> rc/qa, merge","gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/qa","gh workflow run GCP-DEPLOY --ref main -f action=release","gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=<new X.Y.Z>","# then PR rc/qa -> rc/dv with a merge commit (not squash)"])
 p("The back-merge keeps rc/qa contained in rc/dv, so the next deploy-qa can fast-forward again.")
 h2("Rollback")
 code(["./scripts/rollback.sh pd 1.4.0","./scripts/rollback.sh qa 1.4.0"])

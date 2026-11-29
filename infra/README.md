@@ -77,7 +77,7 @@ in `gs://cloudbuild-logs-aminesedki-rf2-devops`.
 - pd waits for billing; re-add the commented `pd` block in `terraform.tfvars`.
 
 GCP-DEPLOY authenticates with Workload Identity Federation: pool `github`,
-provider `github-actions` (only the `gcp-deploy.yml` workflow of this repo), as
+provider `github-actions` (only `gcp-deploy.yml` run from `main`), as
 `gh-release-flow-lab-dispatch`, which can run the manual triggers (acting as
 their build SAs) and read builds and logs. GitHub variables: `GCP_WIF_PROVIDER`
 and `GCP_DISPATCH_SA` (outputs `wif_provider`, `dispatch_sa`); no secrets. The
