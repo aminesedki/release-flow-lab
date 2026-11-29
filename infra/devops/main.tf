@@ -31,6 +31,7 @@ resource "google_project_service" "devops_apis" {
     "cloudbuild.googleapis.com",
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
+    "secretmanager.googleapis.com",
   ])
 
   project            = var.devops_project_id
@@ -149,6 +150,10 @@ resource "google_service_account_iam_member" "build_actas_runtime" {
   service_account_id = "projects/${each.value.project_id}/serviceAccounts/${local.app[each.key].runtime_sa}"
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.build[each.key].email}"
+}
+
+data "google_project" "devops" {
+  project_id = var.devops_project_id
 }
 
 data "google_project" "envs" {
@@ -352,4 +357,139 @@ resource "google_monitoring_alert_policy" "env_uptime" {
   }
 
   depends_on = [google_project_service.env_monitoring_api]
+}
+
+# ------------------------------------------------------------------
+# Manual deploys: webhook triggers per environment (called by GCP-DEPLOY)
+# The payload {"ref": "..."} selects the branch or tag to deploy; APP_VERSION
+# is set to the ref so /version reports what was manually deployed.
+resource "google_secret_manager_secret" "webhook_key" {
+  for_each = var.envs
+
+  project   = var.devops_project_id
+  secret_id = "webhook-key-${each.key}"
+
+  replication {
+    auto {}
+  }
+}
+
+# stable per-environment webhook key (uuid()/random regeneration on every
+# apply would invalidate the key stored in the GitHub secret)
+resource "random_password" "webhook_key" {
+  for_each = var.envs
+
+  length           = 32
+  special          = false
+  override_special = ""
+}
+
+resource "google_secret_manager_secret_version" "webhook_key" {
+  for_each = var.envs
+
+  secret      = google_secret_manager_secret.webhook_key[each.key].id
+  secret_data = random_password.webhook_key[each.key].result
+}
+
+# Cloud Build verifies webhook calls with this secret
+resource "google_secret_manager_secret_iam_member" "webhook_key" {
+  for_each = var.envs
+
+  secret_id = google_secret_manager_secret.webhook_key[each.key].id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:service-${data.google_project.devops.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+}
+
+resource "google_cloudbuild_trigger" "manual" {
+  for_each = var.envs
+
+  project         = var.devops_project_id
+  name            = "manual-${var.app_name}-${each.key}"
+  description     = "Manual deploy of a branch or tag to ${each.key} (GCP-DEPLOY workflow)"
+  location        = var.region
+  service_account = google_service_account.build[each.key].id
+
+  webhook_config {
+    secret = google_secret_manager_secret_version.webhook_key[each.key].id
+  }
+
+  build {
+    logs_bucket = google_storage_bucket.cb_logs.url
+
+    step {
+      name       = "alpine/git:latest"
+      entrypoint = "sh"
+      env        = ["GIT_REF=$_GIT_REF"]
+      args       = ["-c", "git clone --depth 1 --branch \"$$GIT_REF\" https://github.com/${var.github_owner}/${var.github_repo}.git /workspace/app && cd /workspace/app && git rev-parse HEAD && date +%s > /workspace/build_start"]
+    }
+
+    step {
+      name       = "gcr.io/cloud-builders/docker"
+      entrypoint = "bash"
+      dir        = "/workspace/app"
+      env = [
+        "MANUAL_VERSION=$_GIT_REF",
+        "_ENV=$_ENV",
+        "_SERVICE=$_SERVICE",
+        "_PROJECT=$_PROJECT",
+        "_REGION=$_REGION",
+        "_REPO=$_REPO",
+        "_REGISTRY_HOST=$_REGISTRY_HOST",
+      ]
+      args = ["scripts/cb-build.sh"]
+    }
+
+    step {
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      dir        = "/workspace/app"
+      env = [
+        "_ENV=$_ENV",
+        "_SERVICE=$_SERVICE",
+        "_PROJECT=$_PROJECT",
+        "_REGION=$_REGION",
+        "_RUNTIME_SA=$_RUNTIME_SA",
+      ]
+      args = ["scripts/cb-deploy.sh"]
+    }
+
+    step {
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      dir        = "/workspace/app"
+      env = [
+        "_ENV=$_ENV",
+        "_SERVICE=$_SERVICE",
+        "_PROJECT=$_PROJECT",
+        "_REGION=$_REGION",
+        "_GITHUB_OWNER=$_GITHUB_OWNER",
+        "_GITHUB_REPO=$_GITHUB_REPO",
+      ]
+      secret_env = ["GITHUB_TOKEN"]
+      args       = ["scripts/cb-status.sh"]
+    }
+
+    available_secrets {
+      secret_manager {
+        env          = "GITHUB_TOKEN"
+        version_name = "projects/${var.devops_project_id}/secrets/github-token/versions/latest"
+      }
+    }
+  }
+
+  substitutions = {
+    _ENV           = each.key
+    _SERVICE       = local.app[each.key].service
+    _PROJECT       = each.value.project_id
+    _REGION        = var.region
+    _REGISTRY_HOST = "${var.region}-docker.pkg.dev/${each.value.project_id}"
+    _REPO          = google_artifact_registry_repository.app[each.key].repository_id
+    _RUNTIME_SA    = local.app[each.key].runtime_sa
+    _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
+    _GITHUB_OWNER  = var.github_owner
+    _GITHUB_REPO   = var.github_repo
+    _GIT_REF       = "$(body.ref)"
+  }
+
+  depends_on = [google_project_service.devops_apis]
 }
