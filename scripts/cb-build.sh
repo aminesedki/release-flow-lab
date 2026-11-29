@@ -4,13 +4,18 @@
 set -euxo pipefail
 export NO_COLOR=1
 
-if [ -n "${TAG_NAME:-}" ]; then
+if [ -n "${MANUAL_VERSION:-}" ]; then
+  VERSION="$MANUAL_VERSION"
+elif [ -n "${TAG_NAME:-}" ]; then
   VERSION="${TAG_NAME#v}"
 else
-  VERSION="0.0.0-dev.${SHORT_SHA}"
+  VERSION="0.0.0-dev.${SHORT_SHA:-unknown}"
 fi
 
-IMAGE="$_REGISTRY_HOST/$_REPO/app:$SHORT_SHA"
+# unique image tag per deploy (short SHA for automatic builds, timestamp for manual;
+# webhook builds have no SHORT_SHA)
+TAG="${SHORT_SHA:-manual-$(date +%Y%m%d%H%M%S)}"
+IMAGE="$_REGISTRY_HOST/$_REPO/app:$TAG"
 
 echo "$VERSION" > /workspace/build.env
 echo "$IMAGE" > /workspace/image.env
