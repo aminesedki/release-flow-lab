@@ -14,7 +14,7 @@ d=$(( now - start ))
 [ $d -lt 0 ] && d=0
 duration="$(( d / 60 ))m$(( d % 60 ))s"
 
-target="https://console.cloud.google.com/cloud-build/builds;region=${_REGION}/${_BUILD_ID}?project=${_PROJECT}"
+target="https://console.cloud.google.com/cloud-build/builds;region=${_REGION}/${_BUILD_ID}?project=${_BUILD_PROJECT:-$_PROJECT}"
 
 http_code=$(curl -sS -o /tmp/status-resp -w '%{http_code}' -X POST \
   -H "Authorization: Bearer $GITHUB_TOKEN" \

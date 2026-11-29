@@ -465,6 +465,7 @@ resource "google_cloudbuild_trigger" "manual" {
         "_GITHUB_OWNER=$_GITHUB_OWNER",
         "_GITHUB_REPO=$_GITHUB_REPO",
         "_BUILD_ID=$_BUILD_ID",
+        "_BUILD_PROJECT=${var.devops_project_id}",
       ]
       secret_env = ["GITHUB_TOKEN"]
       args       = ["scripts/cb-status.sh"]
