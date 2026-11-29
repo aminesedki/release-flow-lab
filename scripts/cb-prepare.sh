@@ -11,7 +11,7 @@
 # Writes /workspace/version, /workspace/commit and, in release mode,
 # /workspace/image.env (image to deploy, which makes cb-build.sh skip).
 set -euo pipefail
-cd /workspace/app
+cd /workspace/repo
 source scripts/cb-lib.sh
 
 ref=$GIT_REF

@@ -434,8 +434,8 @@ locals {
   clone_script = <<-EOT
     set -euo pipefail
     date +%s > /workspace/build_start
-    git clone --quiet "https://x-access-token:$$GITHUB_TOKEN@github.com/${var.github_owner}/${var.github_repo}.git" /workspace/app
-    cd /workspace/app
+    git clone --quiet "https://x-access-token:$$GITHUB_TOKEN@github.com/${var.github_owner}/${var.github_repo}.git" /workspace/repo
+    cd /workspace/repo
     git fetch --quiet --tags --force origin
     sha=$$(git rev-parse --verify -q "refs/tags/$$GIT_REF^{commit}" \
       || git rev-parse --verify -q "refs/remotes/origin/$$GIT_REF^{commit}" \
@@ -488,7 +488,7 @@ resource "google_cloudbuild_trigger" "manual" {
     step {
       name       = "gcr.io/cloud-builders/docker"
       entrypoint = "bash"
-      dir        = "/workspace/app"
+      dir        = "/workspace/repo"
       env = [
         "_ENV=$_ENV",
         "_SERVICE=$_SERVICE",
@@ -503,7 +503,7 @@ resource "google_cloudbuild_trigger" "manual" {
     step {
       name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
       entrypoint = "bash"
-      dir        = "/workspace/app"
+      dir        = "/workspace/repo"
       env = [
         "_ENV=$_ENV",
         "_SERVICE=$_SERVICE",
@@ -519,7 +519,7 @@ resource "google_cloudbuild_trigger" "manual" {
     step {
       name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
       entrypoint = "bash"
-      dir        = "/workspace/app"
+      dir        = "/workspace/repo"
       env        = ["_MODE=$_MODE", "GIT_REF=$_GIT_REF"]
       args       = ["scripts/cb-finalize.sh"]
     }
@@ -527,7 +527,7 @@ resource "google_cloudbuild_trigger" "manual" {
     step {
       name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
       entrypoint = "bash"
-      dir        = "/workspace/app"
+      dir        = "/workspace/repo"
       env = [
         "_ENV=$_ENV",
         "_SERVICE=$_SERVICE",
