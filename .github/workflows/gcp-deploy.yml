@@ -25,7 +25,12 @@ on:
         options: [deploy-dv, deploy-qa, release, deploy-pd]
         default: deploy-dv
       ref:
-        description: "deploy-dv: branch/tag · deploy-qa: rc/dv or rc/qa · release: optional X.Y.Z · deploy-pd: X.Y.Z"
+        # one line per action; if the form collapses newlines, the "|" keep them apart
+        description: |
+          deploy-dv → any branch or tag (default rc/dv) |
+          deploy-qa → rc/dv to promote, rc/qa to redeploy (default rc/dv) |
+          release → empty for next version, or X.Y.Z to force |
+          deploy-pd → release tag X.Y.Z (required)
         required: false
         type: string
 
