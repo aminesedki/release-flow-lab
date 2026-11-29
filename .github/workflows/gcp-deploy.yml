@@ -113,7 +113,7 @@ jobs:
           ACTION: ${{ inputs.action }}
           SUBS: ${{ steps.target.outputs.subs }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail # report even when a grep finds nothing
           gcloud builds log "$ID" --project "$PROJECT" --region "$REGION" > build.log 2>&1 || true
           echo "::group::Cloud Build log"; cat build.log; echo "::endgroup::"
 
