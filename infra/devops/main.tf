@@ -464,6 +464,7 @@ resource "google_cloudbuild_trigger" "manual" {
         "_REGION=$_REGION",
         "_GITHUB_OWNER=$_GITHUB_OWNER",
         "_GITHUB_REPO=$_GITHUB_REPO",
+        "_BUILD_ID=$_BUILD_ID",
       ]
       secret_env = ["GITHUB_TOKEN"]
       args       = ["scripts/cb-status.sh"]
@@ -489,6 +490,7 @@ resource "google_cloudbuild_trigger" "manual" {
     _GITHUB_OWNER  = var.github_owner
     _GITHUB_REPO   = var.github_repo
     _GIT_REF       = "$(body.ref)"
+    _BUILD_ID      = "$${BUILD_ID}"
   }
 
   depends_on = [google_project_service.devops_apis]
