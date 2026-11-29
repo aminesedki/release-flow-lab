@@ -23,4 +23,4 @@ envs = {
 # pd: re-add here once its billing link is restored (project aminesedki-rf2-pd):
 #   pd = { project_id = "aminesedki-rf2-pd", branch = "main",
 #          watch_tags = false, watch_branch = false,
-#          manual_mode = "release", approval = true }
+#          manual_mode = "release", approval = true, image_source = "qa" }

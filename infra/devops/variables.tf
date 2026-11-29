@@ -48,6 +48,9 @@ variable "envs" {
     #   release - deploy a QA-tested stable tag, then fast-forward main (pd)
     manual_mode = optional(string, "any")
     approval    = optional(bool, false) # manual build waits for approval
+    # build once: deploy the image another env tested (by digest) instead of
+    # rebuilding, e.g. pd = "qa" (the release step tags the QA image X.Y.Z)
+    image_source = optional(string)
   }))
 
   validation {

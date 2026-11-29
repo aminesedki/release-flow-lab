@@ -174,13 +174,59 @@ data "google_iam_policy" "registry" {
     members = ["serviceAccount:${google_service_account.build[each.key].email}"]
   }
 
+  # the release SA tags tested images X.Y.Z in the promote (qa) registry
+  dynamic "binding" {
+    for_each = each.key == local.promote_env ? [1] : []
+    content {
+      role    = "roles/artifactregistry.writer"
+      members = ["serviceAccount:${google_service_account.release.email}"]
+    }
+  }
+
   binding {
     role = "roles/artifactregistry.reader"
-    members = [
-      "serviceAccount:${local.app[each.key].runtime_sa}",
-      "serviceAccount:service-${data.google_project.envs[each.key].number}@serverless-robot-prod.iam.gserviceaccount.com",
-    ]
+    members = concat(
+      [
+        "serviceAccount:${local.app[each.key].runtime_sa}",
+        "serviceAccount:service-${data.google_project.envs[each.key].number}@serverless-robot-prod.iam.gserviceaccount.com",
+      ],
+      # envs deploying this env's images (image_source): their build SA,
+      # runtime SA and Cloud Run service agent pull from here
+      flatten([
+        for env, e in var.envs : [
+          "serviceAccount:${google_service_account.build[env].email}",
+          "serviceAccount:${local.app[env].runtime_sa}",
+          "serviceAccount:service-${data.google_project.envs[env].number}@serverless-robot-prod.iam.gserviceaccount.com",
+        ] if e.image_source == each.key
+      ]),
+    )
   }
+}
+
+locals {
+  # the env whose manual mode is "promote" (qa): its registry holds the
+  # tested images that releases tag and pd deploys
+  promote_env = one([for env, e in var.envs : env if e.manual_mode == "promote"])
+
+  registry_path = {
+    for env, e in var.envs :
+    env => "${var.region}-docker.pkg.dev/${e.project_id}/${google_artifact_registry_repository.app[env].repository_id}"
+  }
+}
+
+# Artifact Registry calls of the builds are billed to the env project
+resource "google_project_iam_member" "release_quota" {
+  project = var.envs[local.promote_env].project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.release.email}"
+}
+
+resource "google_project_iam_member" "build_quota_source" {
+  for_each = { for env, e in var.envs : env => e if e.image_source != null }
+
+  project = var.envs[each.value.image_source].project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.build[each.key].email}"
 }
 
 resource "google_artifact_registry_repository_iam_policy" "app" {
@@ -360,49 +406,14 @@ resource "google_monitoring_alert_policy" "env_uptime" {
 }
 
 # ------------------------------------------------------------------
-# Manual deploys: webhook triggers per environment (called by GCP-DEPLOY)
-# The payload {"ref": "..."} selects the branch or tag; the env's manual_mode
+# Manual deploys: manual triggers per environment, run by GCP-DEPLOY through
+# Workload Identity Federation (gcloud builds triggers run, _GIT_REF
+# substitution selects the branch or tag); the env's manual_mode
 # decides what the build does with it (scripts/cb-prepare.sh):
 #   dv any     -> deploy the ref as is
 #   qa promote -> fast-forward rc/qa to rc/dv (or redeploy rc/qa), deploy rc/qa
-#   pd release -> QA-tested stable tag only, approval, deploy, fast-forward main
-resource "google_secret_manager_secret" "webhook_key" {
-  for_each = var.envs
-
-  project   = var.devops_project_id
-  secret_id = "webhook-key-${each.key}"
-
-  replication {
-    auto {}
-  }
-}
-
-# stable per-environment webhook key (uuid()/random regeneration on every
-# apply would invalidate the key stored in the GitHub secret)
-resource "random_password" "webhook_key" {
-  for_each = var.envs
-
-  length           = 32
-  special          = false
-  override_special = ""
-}
-
-resource "google_secret_manager_secret_version" "webhook_key" {
-  for_each = var.envs
-
-  secret      = google_secret_manager_secret.webhook_key[each.key].id
-  secret_data = random_password.webhook_key[each.key].result
-}
-
-# Cloud Build verifies webhook calls with this secret
-resource "google_secret_manager_secret_iam_member" "webhook_key" {
-  for_each = var.envs
-
-  secret_id = google_secret_manager_secret.webhook_key[each.key].id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:service-${data.google_project.devops.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
-}
-
+#   pd release -> QA-tested stable tag only, approval, deploy the QA image
+#                 (build once, by digest), fast-forward main
 # GitHub token (Secret Manager, created outside Terraform): clones, branch
 # fast-forwards, tags, releases and commit statuses from the builds
 resource "google_secret_manager_secret_iam_member" "github_token" {
@@ -444,8 +455,11 @@ resource "google_cloudbuild_trigger" "manual" {
   location        = var.region
   service_account = google_service_account.build[each.key].id
 
-  webhook_config {
-    secret = google_secret_manager_secret_version.webhook_key[each.key].id
+  # manual trigger: started by GCP-DEPLOY; the build clones the repo itself
+  source_to_build {
+    uri       = "https://github.com/${var.github_owner}/${var.github_repo}"
+    ref       = "refs/heads/rc/dv"
+    repo_type = "GITHUB"
   }
 
   approval_config {
@@ -464,6 +478,8 @@ resource "google_cloudbuild_trigger" "manual" {
         "_MODE=$_MODE",
         "_GITHUB_OWNER=$_GITHUB_OWNER",
         "_GITHUB_REPO=$_GITHUB_REPO",
+        "_IMAGE_SOURCE=$_IMAGE_SOURCE",
+        "_PROJECT=$_PROJECT",
       ]
       secret_env = ["GITHUB_TOKEN"]
       args       = ["-c", "${local.clone_script}\nbash scripts/cb-prepare.sh"]
@@ -494,6 +510,7 @@ resource "google_cloudbuild_trigger" "manual" {
         "_PROJECT=$_PROJECT",
         "_REGION=$_REGION",
         "_RUNTIME_SA=$_RUNTIME_SA",
+        "_MODE=$_MODE",
       ]
       args = ["scripts/cb-deploy.sh"]
     }
@@ -545,17 +562,18 @@ resource "google_cloudbuild_trigger" "manual" {
     _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
     _GITHUB_OWNER  = var.github_owner
     _GITHUB_REPO   = var.github_repo
-    _GIT_REF       = "$(body.ref)"
+    _GIT_REF       = "rc/dv"
     _BUILD_ID      = "$${BUILD_ID}"
+    _IMAGE_SOURCE  = each.value.image_source != null ? local.registry_path[each.value.image_source] : ""
   }
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
 }
 
 # ------------------------------------------------------------------
-# Release: webhook trigger (GCP-DEPLOY action=release) that tags the commit
-# currently on rc/qa as X.Y.Z, once it has a successful deploy/qa status.
-# Git/GitHub API only: its SA has no deploy permissions.
+# Release: manual trigger (GCP-DEPLOY action=release) that tags the commit
+# currently on rc/qa as X.Y.Z, once it has a successful deploy/qa status, and
+# tags the QA image of that commit X.Y.Z (what pd deploys). No deploy rights.
 # ------------------------------------------------------------------
 resource "google_service_account" "release" {
   project      = var.devops_project_id
@@ -575,31 +593,6 @@ resource "google_project_iam_member" "release_logwriter" {
   member  = "serviceAccount:${google_service_account.release.email}"
 }
 
-resource "google_secret_manager_secret" "webhook_key_release" {
-  project   = var.devops_project_id
-  secret_id = "webhook-key-release"
-
-  replication {
-    auto {}
-  }
-}
-
-resource "random_password" "webhook_key_release" {
-  length  = 32
-  special = false
-}
-
-resource "google_secret_manager_secret_version" "webhook_key_release" {
-  secret      = google_secret_manager_secret.webhook_key_release.id
-  secret_data = random_password.webhook_key_release.result
-}
-
-resource "google_secret_manager_secret_iam_member" "webhook_key_release" {
-  secret_id = google_secret_manager_secret.webhook_key_release.id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:service-${data.google_project.devops.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
-}
-
 resource "google_cloudbuild_trigger" "release" {
   project         = var.devops_project_id
   name            = "release-tag-${var.app_name}"
@@ -607,8 +600,10 @@ resource "google_cloudbuild_trigger" "release" {
   location        = var.region
   service_account = google_service_account.release.id
 
-  webhook_config {
-    secret = google_secret_manager_secret_version.webhook_key_release.id
+  source_to_build {
+    uri       = "https://github.com/${var.github_owner}/${var.github_repo}"
+    ref       = "refs/heads/rc/qa"
+    repo_type = "GITHUB"
   }
 
   build {
@@ -623,6 +618,8 @@ resource "google_cloudbuild_trigger" "release" {
         "_GITHUB_OWNER=$_GITHUB_OWNER",
         "_GITHUB_REPO=$_GITHUB_REPO",
         "_TAGGER_EMAIL=${google_service_account.release.email}",
+        "_QA_IMAGES=${local.registry_path[local.promote_env]}",
+        "_QA_PROJECT=${var.envs[local.promote_env].project_id}",
       ]
       secret_env = ["GITHUB_TOKEN"]
       args       = ["-c", "${local.clone_script}\nbash scripts/cb-release.sh"]
@@ -639,7 +636,7 @@ resource "google_cloudbuild_trigger" "release" {
   substitutions = {
     _GITHUB_OWNER = var.github_owner
     _GITHUB_REPO  = var.github_repo
-    _VERSION      = "$(body.version)"
+    _VERSION      = ""
   }
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
@@ -695,8 +692,7 @@ resource "google_cloudbuild_trigger" "ci_pr" {
     name  = var.github_repo
 
     pull_request {
-      branch          = ".*"
-      comment_control = "COMMENTS_DISABLED"
+      branch = ".*"
     }
   }
 
@@ -730,4 +726,85 @@ resource "google_cloudbuild_trigger" "ci_push" {
   tags               = ["ci"]
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token_ci]
+}
+
+# ------------------------------------------------------------------
+# GCP-DEPLOY: GitHub Actions authenticates with Workload Identity Federation
+# (OIDC, no keys) as a dispatcher SA that can only start the manual triggers
+# and read their builds and logs.
+# ------------------------------------------------------------------
+resource "google_project_service" "wif_apis" {
+  for_each = toset(["sts.googleapis.com", "iamcredentials.googleapis.com"])
+
+  project            = var.devops_project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_iam_workload_identity_pool" "github" {
+  project                   = var.devops_project_id
+  workload_identity_pool_id = "github"
+  display_name              = "GitHub Actions"
+
+  depends_on = [google_project_service.wif_apis]
+}
+
+resource "google_iam_workload_identity_pool_provider" "github" {
+  project                            = var.devops_project_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
+  workload_identity_pool_provider_id = "github-actions"
+  display_name                       = "GitHub Actions OIDC"
+
+  attribute_mapping = {
+    "google.subject"       = "assertion.sub"
+    "attribute.repository" = "assertion.repository"
+    "attribute.workflow"   = "assertion.workflow_ref"
+  }
+
+  # only the GCP-DEPLOY workflow of this repository
+  attribute_condition = "assertion.repository == '${var.github_owner}/${var.github_repo}' && assertion.workflow_ref.startsWith('${var.github_owner}/${var.github_repo}/.github/workflows/gcp-deploy.yml@')"
+
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+  }
+}
+
+resource "google_service_account" "dispatch" {
+  project      = var.devops_project_id
+  account_id   = "gh-${var.app_name}-dispatch"
+  display_name = "GCP-DEPLOY dispatcher (GitHub Actions via WIF)"
+}
+
+resource "google_service_account_iam_member" "dispatch_wif" {
+  service_account_id = google_service_account.dispatch.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_owner}/${var.github_repo}"
+}
+
+# run triggers, read builds
+resource "google_project_iam_member" "dispatch_builds" {
+  for_each = toset(["roles/cloudbuild.builds.editor", "roles/serviceusage.serviceUsageConsumer"])
+
+  project = var.devops_project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.dispatch.email}"
+}
+
+# running a trigger acts as its build SA
+resource "google_service_account_iam_member" "dispatch_actas" {
+  for_each = merge(
+    { for env, sa in google_service_account.build : env => sa.name },
+    { release = google_service_account.release.name },
+  )
+
+  service_account_id = each.value
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.dispatch.email}"
+}
+
+# read the build logs (custom logs bucket) for the job log and summary
+resource "google_storage_bucket_iam_member" "dispatch_logs" {
+  bucket = google_storage_bucket.cb_logs.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.dispatch.email}"
 }
