@@ -5,7 +5,7 @@
 set -uo pipefail
 
 [ -n "${GITHUB_TOKEN:-}" ] || { echo "cb-status: skip (no GITHUB_TOKEN)"; exit 0; }
-sha=$(git -C /workspace/app rev-parse HEAD 2>/dev/null) || { echo "cb-status: skip (no commit)"; exit 0; }
+sha=$(git -C /workspace/repo rev-parse HEAD 2>/dev/null) || { echo "cb-status: skip (no commit)"; exit 0; }
 [ -n "$sha" ] || { echo "cb-status: skip"; exit 0; }
 
 start=$(cat /workspace/build_start 2>/dev/null || echo 0)

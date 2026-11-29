@@ -5,22 +5,14 @@
 # and smoke-tested). Next version from Conventional Commits since the last
 # stable tag (legacy v tags accepted), unless VERSION_OVERRIDE is set.
 set -euo pipefail
-cd /workspace/app
-source scripts/cb-lib.sh
+source "$(dirname "$0")/cb-lib.sh"
+cd /workspace/repo
 
 sha=$(git rev-parse HEAD)
 short=$(git rev-parse --short=7 HEAD)
 qa_passed "$sha" || fail "rc/qa ($short) has no successful deploy/qa status: deploy it to QA first"
 
-last_tag=$(git tag --list | python3 -c '
-import re, sys
-valid = []
-for tag in (line.strip() for line in sys.stdin if line.strip()):
-    version = tag[1:] if tag.startswith("v") else tag
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        valid.append((tuple(map(int, version.split("."))), tag))
-print(max(valid)[1] if valid else "")
-')
+last_tag=$(last_stable_tag)
 range=${last_tag:+$last_tag..$sha}
 range=${range:-$sha}
 commits=$(git log --pretty=format:'%s' "$range")
@@ -44,9 +36,16 @@ fi
 
 [[ -z $(git tag --list "$version" "v$version") ]] || fail "tag $version already exists"
 
+# build once: the QA image of this commit becomes the release image (pd
+# deploys it by digest); tag it before the git tag so a missing image stops here
+export CLOUDSDK_BILLING_QUOTA_PROJECT="$_QA_PROJECT"
+image_digest "$_QA_IMAGES/app" "sha-$sha" >/dev/null ||
+  fail "no QA image $_QA_IMAGES/app:sha-$sha: redeploy QA (deploy-qa ref=rc/qa) first"
+
 echo "QA-tested rc/qa commit: $short"
 echo "Latest stable tag: ${last_tag:-none}"
 echo "Creating stable tag: $version"
+gcloud artifacts docker tags add "$_QA_IMAGES/app:sha-$sha" "$_QA_IMAGES/app:$version" --quiet
 git -c user.name="release-flow-lab release" -c user.email="${_TAGGER_EMAIL}" \
   tag -a "$version" "$sha" -m "Release $version"
 git push --quiet origin "refs/tags/$version"

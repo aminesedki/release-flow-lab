@@ -8,7 +8,8 @@ tag X.Y.Z          --(GCP-DEPLOY deploy-pd, approval)-->  pd, then main fast-for
 ```
 
 Everything after the PR merge is a manual **GCP-DEPLOY** run (Actions tab).
-The GitHub job only dispatches a Cloud Build webhook trigger in
+The GitHub job authenticates with Workload Identity Federation (no keys), starts
+a manual Cloud Build trigger in
 `aminesedki-rf2-devops`; all checks, git operations and deploys run in Cloud
 Build (`infra/devops/main.tf`, `scripts/cb-*.sh`).
 
@@ -34,6 +35,16 @@ Gates:
   approval (Cloud Build console > History > Approve, or
   `gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9`).
 
+Guards against a wrong branch or workflow:
+
+- GCP-DEPLOY must run from `main` (source of truth): the Workload Identity
+  provider only accepts `gcp-deploy.yml@refs/heads/main`, so a workflow edited
+  on another branch cannot authenticate.
+- The builds run the gate scripts fetched from `main` (`/workspace/scripts`),
+  never the scripts of the ref being deployed.
+- Mode, projects and images are fixed in each trigger: a run can only choose
+  the ref (or the release version), and the gates validate it.
+
 Every deploy ends with a smoke test (`scripts/cb-smoke.sh`: `/health` +
 `/version`) and, for GCP-DEPLOY builds, a `deploy/<env>` commit status with the
 duration and a Cloud Build log link. If a step fails, no status is posted.
@@ -49,7 +60,7 @@ duration and a Cloud Build log link. If a step fails, no status is posted.
 
 History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
-## Merge rules (CI `branch-policy` + GitHub rulesets)
+## Merge rules (Cloud Build CI + GitHub rulesets)
 
 | Into    | Allowed from |
 |---------|--------------|
@@ -59,7 +70,20 @@ History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
 - PR titles follow Conventional Commits: `feat(scope): summary`
 - 1 approving review, stale review dismissal, no force push
-- CI must pass (`branch-policy`, `pr-title`, `tests`)
+- CI must pass: check `ci-pr-release-flow-lab (aminesedki-rf2-devops)`
+
+## CI (Cloud Build)
+
+Nothing runs on GitHub runners except GCP-DEPLOY, which starts and follows Cloud Build.
+`cloudbuild-ci.yaml` runs in the devops project:
+
+| Trigger | When | Steps |
+|---|---|---|
+| `ci-pr-release-flow-lab` | every PR push | branch policy + PR title (`scripts/ci-policy.sh`), pytest, terraform fmt/validate |
+| `ci-push-release-flow-lab` | push to `rc/dv`, `rc/qa`, `main` | pytest, terraform fmt/validate |
+
+The PR title is read from the API when the build runs: after editing only the
+title, re-run the check (push a commit, or Cloud Build console → Rebuild).
 
 ## Versions and tags
 
@@ -90,9 +114,12 @@ Artifact Analysis vulnerability scanning is enabled for pushed images.
 
 ## Rollback
 
-Stable versions are pushed as `app:<X.Y.Z>` in addition to the unique build
-tag. `APP_VERSION` is baked into the image, so a rollback reports the
-rolled-back version.
+Build once: every GCP-DEPLOY build also tags its image `sha-<commit>`. The
+`release` step tags the QA image of the released commit `app:X.Y.Z` (qa
+registry), and `deploy-pd` deploys that exact image by digest, setting
+`APP_VERSION=X.Y.Z` on the revision (the image itself carries the QA version).
+`rollback.sh` deploys a release image by digest and sets `APP_VERSION` the same
+way; dv/qa deploys drop the override, so they report the version baked in.
 
 ```bash
 ./scripts/rollback.sh <dv|qa|pd> <X.Y.Z>

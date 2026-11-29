@@ -2,7 +2,7 @@
 # Manual webhook build, after a successful deploy + smoke test.
 # release mode (pd): fast-forward main to the deployed tag.
 set -euo pipefail
-source scripts/cb-lib.sh
+source "$(dirname "$0")/cb-lib.sh"
 
 [[ $_MODE == release ]] || { echo "finalize: nothing to do ($_MODE)"; exit 0; }
 

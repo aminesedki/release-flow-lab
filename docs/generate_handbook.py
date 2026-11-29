@@ -41,64 +41,65 @@ def footer(canvas,doc):
     canvas.saveState(); w,h=A4; canvas.setStrokeColor(LINE); canvas.line(18*mm,14*mm,w-18*mm,14*mm); canvas.setFont("Helvetica",8); canvas.setFillColor(MUTED); canvas.drawString(18*mm,9*mm,"release-flow-lab | Handbook"); canvas.drawRightString(w-18*mm,9*mm,f"Page {doc.page}"); canvas.restoreState()
 
 # Cover
-story.extend([Spacer(1,30*mm),Paragraph("Release Flow Handbook",styles["CoverTitle"]),Paragraph("Git strategy, Cloud Build deployments, QA tags and manual releases",styles["CoverSub"]),Spacer(1,10*mm),Paragraph("aminesedki/release-flow-lab",styles["CoverSub"]),Paragraph("FastAPI on Cloud Run | Updated November 2026",styles["CoverSub"]),Spacer(1,22*mm)])
-p("This manual explains how changes move from any developer branch through dv and QA, how a human-controlled stable release tag is generated, how production rollbacks work, and how to operate the Terraform stacks.")
+story.extend([Spacer(1,30*mm),Paragraph("Release Flow Handbook",styles["CoverTitle"]),Paragraph("Git strategy, manual promotion and releases with GCP-DEPLOY and Cloud Build",styles["CoverSub"]),Spacer(1,10*mm),Paragraph("aminesedki/release-flow-lab",styles["CoverSub"]),Paragraph("FastAPI on Cloud Run | Updated November 2026",styles["CoverSub"]),Spacer(1,22*mm)])
+p("This manual explains how changes move from work branches through dv and QA to a tested release tag and production, how hotfixes and rollbacks work, and how the CI and Terraform stacks are operated. Every step after a PR merge is a manual GCP-DEPLOY run executed by Cloud Build.")
 
 # 1
 h1("1. Release path")
-p("The development environment is a shared preview: any branch or tag push can deploy to dv. QA accepts only candidate tags whose commit is reachable from rc/qa or main. Production accepts stable numeric SemVer tags only (no v prefix) and is currently waiting for its billing link.")
-code(["any branch or tag -> dv", "candidate tag X.Y.Z-rc.N from rc/qa or main -> qa", "QA passes + candidate promoted to main", "manual Release tag generator -> stable tag X.Y.Z -> pd"])
-table(["Env","Project","Trigger"],[["dv","aminesedki-rf2-dv","any branch push or tag"],["qa","aminesedki-rf2-qa","X.Y.Z-rc.N tag; commit must descend from rc/qa or main"],["pd","aminesedki-rf2-pd","stable X.Y.Z tag only; billing pending"]],[18*mm,56*mm,95*mm])
+p("Work merges into rc/dv by PR and is deployed to dv automatically. Everything after that is manual: promoting rc/dv to QA, tagging the QA-tested commit, and deploying that tag to production with an approval. History stays linear (main is contained in rc/qa, rc/qa in rc/dv); branches only ever fast-forward.")
+code(["feat/*, fix/* ...  --(PR, manual merge)-->       rc/dv  -> dv (auto)","rc/dv   --(GCP-DEPLOY deploy-qa)-->                rc/qa  -> qa","rc/qa   --(GCP-DEPLOY release)-->                  tag X.Y.Z on the QA-tested commit","X.Y.Z   --(GCP-DEPLOY deploy-pd, approval)-->      pd, then main fast-forwards to the tag"])
+table(["Env","Project","Deployed by"],[["dv","aminesedki-rf2-dv","every branch/tag push, or GCP-DEPLOY deploy-dv"],["qa","aminesedki-rf2-qa","GCP-DEPLOY deploy-qa (rc/qa, fast-forwarded from rc/dv)"],["pd","aminesedki-rf2-pd","GCP-DEPLOY deploy-pd with a QA-tested stable tag, after approval (billing pending)"]],[18*mm,46*mm,105*mm])
 
 # 2
-h1("2. Branch rules and PRs")
-table(["PR target","Allowed source"],[["rc/dv","feat/*, fix/*, docs/*, chore/*, refactor/*, perf/*, ci/*, test/*, build/*, dependabot/*"],["rc/qa","rc/dv only"],["main","rc/qa or hotfix/*"]],[35*mm,134*mm])
-bullets(["PR checks: branch-policy, pr-title and tests.","Protected branches require a PR and one approval; stale approvals are dismissed. Force pushes/deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint.","A tag is a ref to a commit, not to a branch. QA verifies the tagged commit is reachable from rc/qa or main."])
+h1("2. GCP-DEPLOY")
+p("GCP-DEPLOY (Actions tab) is the single manual entry point. Its GitHub job authenticates with Workload Identity Federation (no keys or secrets), starts a manual Cloud Build trigger in aminesedki-rf2-devops, waits for it and publishes the build log and a run summary; every check, git operation (fast-forwards, tags, releases) and deploy runs in Cloud Build.")
+table(["action","ref","Cloud Build does"],[["deploy-dv","any branch/tag (default rc/dv)","deploy that ref to dv"],["deploy-qa","rc/dv (default)","fast-forward rc/qa to rc/dv, deploy rc/qa to qa"],["deploy-qa","rc/qa","redeploy rc/qa as is (after a hotfix)"],["release","optional X.Y.Z","tag the current rc/qa commit X.Y.Z + GitHub Release"],["deploy-pd","X.Y.Z","wait for approval, deploy the QA-tested image (by digest) to pd, fast-forward main"]],[24*mm,48*mm,97*mm])
+h2("Run it from main")
+p("Use workflow from must be main: GCP only accepts GCP-DEPLOY as defined on main, and the builds run the gate scripts of main. The ref input still picks the app code to deploy. Pipeline changes take effect once they reach main (after QA, release and deploy-pd). Each trigger fixes its mode, projects and images; a run only chooses the ref.")
+h2("Gates")
+bullets(["deploy-qa refuses when rc/qa has commits that are not in rc/dv (hotfix not back-merged): no merge, no force push.","release requires a successful deploy/qa commit status on the rc/qa commit: that exact commit was deployed to QA and passed the smoke test.","deploy-pd requires a stable tag whose commit passed QA and that main can fast-forward to; the build waits for approval.","Every deploy ends with a smoke test (/health + /version) and a deploy/<env> commit status with duration and build-log link."])
+h2("CLI equivalents")
+code(["gh workflow run GCP-DEPLOY --ref main -f action=deploy-dv -f ref=feat/my-change","gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/dv","gh workflow run GCP-DEPLOY --ref main -f action=release              # or -f ref=2.0.0","gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=1.5.0","gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9"])
 
 # 3
-h1("3. Develop and deploy")
-h2("Preview any work branch in dv")
-code(["git switch -c feat/<ticket>-<desc> origin/rc/dv","git add . && git commit -m 'feat(scope): summary'","git push -u origin feat/<ticket>-<desc>","# Cloud Build deploys the branch to dv; then open a PR into rc/dv"])
-h2("Deploy a candidate to QA")
-code(["# choose a commit on rc/qa or main, then tag it with no v prefix","git tag -a 1.4.0-rc.1 <commit-sha> -m 'QA candidate 1.4.0-rc.1'","git push origin 1.4.0-rc.1"])
-p("The QA trigger validates the candidate tag's ancestry, builds that source and deploys it to qa. The same tag is also previewed in dv because dv watches all tags.")
+h1("3. Branch rules and PRs")
+table(["PR target","Allowed source"],[["rc/dv","feat/*, fix/*, docs/*, chore/*, refactor/*, perf/*, ci/*, test/*, build/*, dependabot/*, rc/qa (back-merge)"],["rc/qa","hotfix/* only"],["main","no PRs: fast-forwarded by deploy-pd"]],[35*mm,134*mm])
+bullets(["main is the default branch (pick rc/dv as PR base). Protected branches require a PR, one approval and the Cloud Build check ci-pr-release-flow-lab; force pushes and deletion are blocked.","Use Conventional Commit titles, e.g. feat(api): add greeting endpoint. The title is read when the check runs: after a title-only edit, re-run it.","rc/qa and main are moved by Cloud Build with fast-forward pushes only."])
+h2("Develop")
+code(["git switch -c feat/<ticket>-<desc> origin/rc/dv","git commit -m 'feat(scope): summary' && git push -u origin HEAD","# dv auto-deploys the branch; open a PR into rc/dv and merge it"])
 
 # 4
-h1("4. Manual stable release tag")
-p("After the QA candidate passes, promote its commit through the allowed PR chain into main. Then manually run the Release tag generator workflow from the Actions tab on main.")
-code(["Workflow: Release tag generator","Input candidate tag: 1.4.0-rc.1","Optional version override: 1.4.0 (no v prefix)"])
-bullets(["The workflow verifies the candidate exists, is reachable from main and has a successful QA Cloud Build check.","It calculates the next stable version from existing tags and Conventional Commits (breaking -> major, feat -> minor, otherwise patch).","It creates the stable tag X.Y.Z on the QA-tested commit and creates a GitHub Release. The workflow is manual; it never tags automatically.","Stable tags trigger pd when its billing link is enabled. A stable tag also triggers dv; it does not trigger QA."])
-p("Stable tags have no v prefix: 1.4.0. Candidate tags have the suffix -rc.N: 1.4.0-rc.1. Historical v-prefixed tags are still recognized when finding the latest existing version.")
+h1("4. Versions and releases")
+p("Stable tags are MAJOR.MINOR.PATCH with no v prefix (legacy v tags are still read). The release build computes the next version from Conventional Commits since the last stable tag: breaking (! or BREAKING CHANGE) bumps MAJOR, feat bumps MINOR, anything else bumps PATCH. An X.Y.Z ref overrides it.")
+bullets(["The release build refuses if QA has not passed on the rc/qa commit, if nothing changed since the last tag, or if the tag exists.","It creates an annotated tag and a GitHub Release with generated notes. Release tags cannot be deleted.","/version reports 0.0.0-dev.<sha> (dv pushes), the ref name (deploy-dv), 0.0.0-qa.<sha> (qa) and X.Y.Z (pd)."])
 
 # 5
-h1("5. Hotfix, rollback and versions")
+h1("5. Hotfix and rollback")
 h2("Hotfix")
-code(["git switch -c hotfix/<ticket>-<desc> origin/main","# fix + tests; open PR hotfix/* -> main","# after merge, manually run Release tag generator after QA validation"])
-p("A fix-only release normally bumps PATCH. If unreleased feat commits exist since the previous stable tag, SemVer may bump MINOR instead.")
+code(["git switch -c hotfix/<ticket>-<desc> origin/rc/qa","# fix + tests; PR hotfix/* -> rc/qa, merge","gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/qa","gh workflow run GCP-DEPLOY --ref main -f action=release","gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=<new X.Y.Z>","# then PR rc/qa -> rc/dv with a merge commit (not squash)"])
+p("The back-merge keeps rc/qa contained in rc/dv, so the next deploy-qa can fast-forward again.")
 h2("Rollback")
-code(["./scripts/rollback.sh dv 1.3.0","./scripts/rollback.sh qa 1.3.0","# pd can be used when billing is enabled"])
-p("Images are tagged by short SHA and stable version. APP_VERSION is baked into the image; redeploying a previous app:X.Y.Z image reports that version. Terraform ignores the image field because Cloud Build owns deployments.")
-h2("Local full release utility")
-code(["./scripts/release.sh --dry-run","./scripts/release.sh"])
-p("This local tool also updates CHANGELOG.md, pyproject.toml and uv.lock. The Actions Release tag generator is the QA-gated, manual tag-only release path.")
+code(["./scripts/rollback.sh pd 1.4.0","./scripts/rollback.sh qa 1.4.0"])
+p("Build once: the release step tags the QA-tested image app:X.Y.Z and pd deploys that exact image by digest, with APP_VERSION=X.Y.Z set on the revision. rollback.sh redeploys a release image by digest the same way. main cannot move backwards: production rollbacks use rollback.sh, not deploy-pd. Terraform ignores the image field because Cloud Build owns deployments.")
 
 # 6
-h1("6. GitHub and Cloud Build visibility")
-bullets(["Cloud Build executes in aminesedki-rf2-devops; build SAs deploy cross-project into environment projects.","Each build appears as a native GitHub check with status, timing, build log output and Cloud Build console link (include_build_logs).","The GCP-DEPLOY Actions workflow mirrors check-run start/completion into GitHub Deployments with the service URL and log link.","QA candidate failures show on the tag commit with the validator/build log.","Build logs are stored in the devops project's cloudbuild-logs bucket (30-day retention)."])
+h1("6. CI and visibility")
+table(["Trigger","When","Runs"],[["ci-pr-release-flow-lab","every PR push","branch policy, PR title, pytest, terraform fmt/validate"],["ci-push-release-flow-lab","push to rc/dv, rc/qa, main","pytest, terraform fmt/validate"],["deploy-/release-release-flow-lab-dv","every branch / tag push","build + deploy to dv"],["manual-release-flow-lab-<env>","GCP-DEPLOY deploy-*","gates, build, deploy, smoke, status"],["release-tag-release-flow-lab","GCP-DEPLOY release","QA gate, tag, GitHub Release"]],[52*mm,42*mm,75*mm])
+bullets(["Nothing runs on GitHub runners except GCP-DEPLOY, which starts and follows Cloud Build (run summary with status, duration, version, steps and log tail).","Automatic builds appear as native GitHub check runs with logs and a console link; GCP-DEPLOY builds post a deploy/<env> commit status.","Build logs are stored in the devops project's cloudbuild-logs bucket.","Builds use the github-token Secret Manager secret (admin token) to clone, fast-forward, tag and post statuses."])
 
 # 7
 h1("7. Terraform layout")
-table(["Stack","Owns","State"],[["infra/devops","Cloud Build triggers/SAs, cross-project IAM, env registries, logs, monitoring","gs://aminesedki-rf2-devops-tfstate/devops"],["infra/app","Cloud Run API/service, runtime SA, public invoker per env","gs://aminesedki-rf2-devops-tfstate/app/<env>"]],[35*mm,92*mm,48*mm])
+table(["Stack","Owns","State"],[["infra/devops","Cloud Build triggers/SAs, WIF pool for GitHub, cross-project IAM, env registries, logs, monitoring","gs://aminesedki-rf2-devops-tfstate/devops"],["infra/app","Cloud Run API/service, runtime SA, public invoker per env","gs://aminesedki-rf2-devops-tfstate/app/<env>"]],[35*mm,92*mm,48*mm])
 code(["# app, one environment at a time","cd infra/app","terraform init -reconfigure -backend-config=envs/dv/backend.tf","terraform plan -var-file=envs/dv/terraform.tfvars","terraform apply -var-file=envs/dv/terraform.tfvars","","# devops, one state for all configured environments","cd infra/devops","terraform init -reconfigure","terraform plan -var-file=terraform.tfvars","terraform apply -var-file=terraform.tfvars"])
-p("pd is defined in configuration but omitted from active devops tfvars until billing is linked. The current active environments are dv and qa.")
+p("Each environment's manual_mode (any, promote, release) and approval flag in infra/devops/terraform.tfvars define what its GCP-DEPLOY build does. pd is commented out until billing is linked; the active environments are dv and qa.")
 
 # 8
 h1("8. Monitoring and security")
-bullets(["Uptime checks call /health every 60 seconds from three regions; email alerts fire after five minutes of failures.","Artifact Analysis scanning is enabled for pushed images.","GitHub Actions are pinned to commit SHAs.","Terraform fmt/validate run on infrastructure PRs; plans/applies require an operator's GCP credentials.","Cloud Run is public in this lab; add authentication or a gateway if it should not be publicly reachable."])
+bullets(["Uptime checks call /health every 60 seconds from three regions; email alerts fire after five minutes of failures.","Artifact Analysis scanning is enabled for pushed images.","GitHub Actions authenticates with Workload Identity Federation restricted to the GCP-DEPLOY workflow; no keys or stored secrets.","The release and CI service accounts have no deploy permissions; each environment has its own build SA.","Cloud Run is public in this lab; add authentication or a gateway if it should not be publicly reachable."])
 
 # 9
 h1("9. Troubleshooting")
-table(["Symptom","Check"],[["QA tag rejected","Candidate must be X.Y.Z-rc.N and point to a commit reachable from rc/qa or main."],["branch-policy failed","Open PR only from the allowed source branch for that target."],["uv.lock mismatch","Run uv lock and commit uv.lock with pyproject.toml."],["Cloud Build check red","Open the attached Cloud Build log; fix forward with a new commit."],["Registry push 404","Use <region>-docker.pkg.dev/<project>/<repo>; hostname is region-based."],["pd cannot deploy","Check pd project billing and that it is included in infra/devops/terraform.tfvars."]],[53*mm,122*mm])
+table(["Symptom","Check"],[["deploy-qa: rc/qa has commits not in rc/dv","Back-merge rc/qa into rc/dv with a merge commit, then retry."],["release: no successful deploy/qa status","Run deploy-qa (or deploy-qa ref=rc/qa) and wait for it to pass."],["deploy-pd: main cannot fast-forward","main has commits outside the tag; investigate before releasing."],["deploy-pd build waiting","Approve it in the Cloud Build console or with gcloud builds approve."],["CI check red","Open the attached Cloud Build log; title check: re-run after editing the PR title."],["Registry push 404","Use <region>-docker.pkg.dev/<project>/<repo>; hostname is region-based."],["pd cannot deploy","Check pd billing and that pd is in infra/devops/terraform.tfvars."]],[60*mm,115*mm])
 
 doc=SimpleDocTemplate(OUT,pagesize=A4,rightMargin=18*mm,leftMargin=18*mm,topMargin=18*mm,bottomMargin=18*mm,title="Release Flow Handbook",author="release-flow-lab")
 def page(canvas,doc):

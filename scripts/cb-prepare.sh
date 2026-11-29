@@ -5,11 +5,14 @@
 #   promote (qa) ref rc/dv: fast-forward rc/qa to rc/dv, then deploy rc/qa
 #                ref rc/qa: redeploy rc/qa as is (e.g. after a hotfix PR)
 #   release (pd) ref must be a stable tag X.Y.Z whose commit passed QA, and
-#                main must be able to fast-forward to it (done after deploy)
-# Writes /workspace/version (the APP_VERSION baked into the image).
+#                main must be able to fast-forward to it (done after deploy).
+#                Build once: no rebuild, the image QA tested (tagged X.Y.Z by
+#                the release step) is deployed by digest.
+# Writes /workspace/version, /workspace/commit and, in release mode,
+# /workspace/image.env (image to deploy, which makes cb-build.sh skip).
 set -euo pipefail
-cd /workspace/app
-source scripts/cb-lib.sh
+source "$(dirname "$0")/cb-lib.sh"
+cd /workspace/repo
 
 ref=$GIT_REF
 sha=$(git rev-parse HEAD)
@@ -43,9 +46,16 @@ case "$_MODE" in
     git merge-base --is-ancestor origin/main "$sha" ||
       fail "main cannot fast-forward to $ref (main has commits not in the tag)"
     version=$ref
+    [[ -n ${_IMAGE_SOURCE:-} ]] || fail "release mode needs _IMAGE_SOURCE (image_source in terraform.tfvars)"
+    export CLOUDSDK_BILLING_QUOTA_PROJECT="$_PROJECT"
+    digest=$(image_digest "$_IMAGE_SOURCE/app" "$ref") ||
+      fail "no tested image $_IMAGE_SOURCE/app:$ref (the release step tags the QA image)"
+    echo "$_IMAGE_SOURCE/app@$digest" > /workspace/image.env
+    echo "build once: deploying the QA-tested image $_IMAGE_SOURCE/app@$digest"
     ;;
   *) fail "unknown mode: $_MODE" ;;
 esac
 
 echo "$version" > /workspace/version
+echo "$sha" > /workspace/commit
 echo "deploying $short as version $version"
