@@ -12,15 +12,7 @@ sha=$(git rev-parse HEAD)
 short=$(git rev-parse --short=7 HEAD)
 qa_passed "$sha" || fail "rc/qa ($short) has no successful deploy/qa status: deploy it to QA first"
 
-last_tag=$(git tag --list | python3 -c '
-import re, sys
-valid = []
-for tag in (line.strip() for line in sys.stdin if line.strip()):
-    version = tag[1:] if tag.startswith("v") else tag
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        valid.append((tuple(map(int, version.split("."))), tag))
-print(max(valid)[1] if valid else "")
-')
+last_tag=$(last_stable_tag)
 range=${last_tag:+$last_tag..$sha}
 range=${range:-$sha}
 commits=$(git log --pretty=format:'%s' "$range")
