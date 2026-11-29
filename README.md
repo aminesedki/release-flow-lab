@@ -69,8 +69,7 @@ then back-merge `rc/qa` into `rc/dv`. Details: [`docs/RELEASE_FLOW.md`](docs/REL
 ### How to use GCP-DEPLOY
 
 Run it from **Actions → GCP-DEPLOY → Run workflow**, choosing an `action` and a
-`ref`. Until `main` has received its first fast-forward from `deploy-pd`, select
-**`rc/dv` in "Use workflow from"** (that branch has the current workflow file).
+`ref`. `rc/dv` is the default branch, so "Use workflow from" is already right.
 Each case below also shows the CLI equivalent.
 
 | Case | action | ref | Result |
