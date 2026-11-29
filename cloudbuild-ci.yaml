@@ -1,0 +1,42 @@
+# CI pipeline (Cloud Build): runs on every PR (trigger ci-pr-release-flow-lab)
+# and on pushes to rc/dv, rc/qa and main (ci-push-release-flow-lab). The result
+# is reported to GitHub as one check run; the PR rulesets require it.
+#   1. branch direction + PR title (PR builds only)
+#   2. pytest
+#   3. terraform fmt + validate
+
+logsBucket: '${_LOGS_BUCKET}'
+
+options:
+  substitution_option: ALLOW_LOOSE
+  logging: GCS_ONLY
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/${_DEVOPS_PROJECT}/secrets/github-token/versions/latest
+      env: GITHUB_TOKEN
+
+steps:
+  - id: policy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    env:
+      - '_HEAD_BRANCH=${_HEAD_BRANCH}'
+      - '_BASE_BRANCH=${_BASE_BRANCH}'
+      - '_PR_NUMBER=${_PR_NUMBER}'
+      - '_GITHUB_OWNER=${_GITHUB_OWNER}'
+      - '_GITHUB_REPO=${_GITHUB_REPO}'
+    secretEnv: [GITHUB_TOKEN]
+    args: [scripts/ci-policy.sh]
+
+  - id: tests
+    name: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    entrypoint: bash
+    args: ['-c', 'uv sync --locked && uv run pytest -q']
+    waitFor: ['-']
+
+  - id: terraform
+    name: hashicorp/terraform:1.11.4
+    entrypoint: sh
+    args: [scripts/ci-terraform.sh]
+    waitFor: ['-']

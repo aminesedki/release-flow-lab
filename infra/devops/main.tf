@@ -644,3 +644,90 @@ resource "google_cloudbuild_trigger" "release" {
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
 }
+
+# ------------------------------------------------------------------
+# CI: PR checks + push tests (cloudbuild-ci.yaml), reported to GitHub as check
+# runs by the Cloud Build GitHub App. No deploy permissions.
+# ------------------------------------------------------------------
+resource "google_service_account" "ci" {
+  project      = var.devops_project_id
+  account_id   = "cb-${var.app_name}-ci"
+  display_name = "${var.app_name} CI checks"
+}
+
+resource "google_storage_bucket_iam_member" "cb_logs_ci" {
+  bucket = google_storage_bucket.cb_logs.name
+  role   = "roles/storage.admin"
+  member = "serviceAccount:${google_service_account.ci.email}"
+}
+
+resource "google_project_iam_member" "ci_logwriter" {
+  project = var.devops_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.ci.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "github_token_ci" {
+  project   = var.devops_project_id
+  secret_id = "github-token"
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.ci.email}"
+}
+
+locals {
+  ci_substitutions = {
+    _LOGS_BUCKET    = google_storage_bucket.cb_logs.url
+    _DEVOPS_PROJECT = var.devops_project_id
+    _GITHUB_OWNER   = var.github_owner
+    _GITHUB_REPO    = var.github_repo
+  }
+}
+
+resource "google_cloudbuild_trigger" "ci_pr" {
+  project         = var.devops_project_id
+  name            = "ci-pr-${var.app_name}"
+  description     = "PR checks: branch policy, PR title, pytest, terraform fmt/validate"
+  location        = var.region
+  service_account = google_service_account.ci.id
+
+  github {
+    owner = var.github_owner
+    name  = var.github_repo
+
+    pull_request {
+      branch          = ".*"
+      comment_control = "COMMENTS_DISABLED"
+    }
+  }
+
+  filename           = "cloudbuild-ci.yaml"
+  include_build_logs = "INCLUDE_BUILD_LOGS_WITH_STATUS"
+  substitutions      = local.ci_substitutions
+  tags               = ["ci"]
+
+  depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token_ci]
+}
+
+resource "google_cloudbuild_trigger" "ci_push" {
+  project         = var.devops_project_id
+  name            = "ci-push-${var.app_name}"
+  description     = "Push checks on rc/dv, rc/qa and main: pytest, terraform fmt/validate"
+  location        = var.region
+  service_account = google_service_account.ci.id
+
+  github {
+    owner = var.github_owner
+    name  = var.github_repo
+
+    push {
+      branch = "^(rc/dv|rc/qa|main)$"
+    }
+  }
+
+  filename           = "cloudbuild-ci.yaml"
+  include_build_logs = "INCLUDE_BUILD_LOGS_WITH_STATUS"
+  substitutions      = local.ci_substitutions
+  tags               = ["ci"]
+
+  depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token_ci]
+}
