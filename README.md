@@ -156,6 +156,8 @@ the build ends, the commit shows a `deploy/<env>` status with the duration and
 a link to the build log. A failed build posts no status: check the Cloud Build
 history (`gcloud builds list --project aminesedki-rf2-devops --region europe-west9`).
 
+CI also runs in Cloud Build (`cloudbuild-ci.yaml`): every PR gets one check, `ci-pr-release-flow-lab`, covering branch direction, PR title, pytest and terraform fmt/validate.
+
 Cloud Monitoring checks `/health` every minute from three regions and emails the configured address if an environment is down for five minutes. Artifact Analysis vulnerability scanning is enabled for pushed images.
 
 ## Infrastructure
