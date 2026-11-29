@@ -39,7 +39,7 @@ fi
 # build once: the QA image of this commit becomes the release image (pd
 # deploys it by digest); tag it before the git tag so a missing image stops here
 export CLOUDSDK_BILLING_QUOTA_PROJECT="$_QA_PROJECT"
-gcloud artifacts docker images describe "$_QA_IMAGES/app:sha-$sha" --format 'value(image_summary.digest)' >/dev/null ||
+image_digest "$_QA_IMAGES/app" "sha-$sha" >/dev/null ||
   fail "no QA image $_QA_IMAGES/app:sha-$sha: redeploy QA (deploy-qa ref=rc/qa) first"
 
 echo "QA-tested rc/qa commit: $short"

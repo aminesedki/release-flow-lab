@@ -29,3 +29,10 @@ last_stable_tag() {
   [[ -n $v ]] || return 0
   if git rev-parse -q --verify "refs/tags/$v" >/dev/null; then echo "$v"; else echo "v$v"; fi
 }
+
+# image_digest <image-path> <tag>: digest of a tag, from the tag list (images
+# describe also reads vulnerability occurrences, which needs more permissions)
+image_digest() {
+  gcloud artifacts docker tags list "$1" --filter="tag~/tags/$2\$" --format='value(version)' 2>/dev/null |
+    grep -m1 '^sha256:'
+}

@@ -15,7 +15,8 @@ region="europe-west9"
 project="aminesedki-rf2-$env"
 source_project=$([[ $env == dv ]] && echo aminesedki-rf2-dv || echo aminesedki-rf2-qa)
 repo="$region-docker.pkg.dev/$source_project/release-flow-lab-images/app"
-digest=$(gcloud artifacts docker images describe "$repo:$version" --format 'value(image_summary.digest)')
+digest=$(gcloud artifacts docker tags list "$repo" --filter="tag~/tags/$version\$" --format='value(version)' | grep -m1 '^sha256:') ||
+  { echo "error: no image $repo:$version"; exit 1; }
 url=$(gcloud run services describe release-flow-lab --project "$project" --region "$region" --format 'value(status.url)')
 
 current=$(curl -sS --max-time 10 "$url/version" || true)
