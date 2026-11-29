@@ -49,7 +49,7 @@ duration and a Cloud Build log link. If a step fails, no status is posted.
 
 History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
-## Merge rules (CI `branch-policy` + GitHub rulesets)
+## Merge rules (Cloud Build CI + GitHub rulesets)
 
 | Into    | Allowed from |
 |---------|--------------|
@@ -59,7 +59,20 @@ History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
 - PR titles follow Conventional Commits: `feat(scope): summary`
 - 1 approving review, stale review dismissal, no force push
-- CI must pass (`branch-policy`, `pr-title`, `tests`)
+- CI must pass: check `ci-pr-release-flow-lab (aminesedki-rf2-devops)`
+
+## CI (Cloud Build)
+
+Nothing runs on GitHub runners except the GCP-DEPLOY dispatcher.
+`cloudbuild-ci.yaml` runs in the devops project:
+
+| Trigger | When | Steps |
+|---|---|---|
+| `ci-pr-release-flow-lab` | every PR push | branch policy + PR title (`scripts/ci-policy.sh`), pytest, terraform fmt/validate |
+| `ci-push-release-flow-lab` | push to `rc/dv`, `rc/qa`, `main` | pytest, terraform fmt/validate |
+
+The PR title is read from the API when the build runs: after editing only the
+title, re-run the check (push a commit, or Cloud Build console → Rebuild).
 
 ## Versions and tags
 
