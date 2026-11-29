@@ -5,8 +5,8 @@
 # and smoke-tested). Next version from Conventional Commits since the last
 # stable tag (legacy v tags accepted), unless VERSION_OVERRIDE is set.
 set -euo pipefail
+source "$(dirname "$0")/cb-lib.sh"
 cd /workspace/repo
-source scripts/cb-lib.sh
 
 sha=$(git rev-parse HEAD)
 short=$(git rev-parse --short=7 HEAD)

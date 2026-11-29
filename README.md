@@ -72,7 +72,11 @@ then back-merge `rc/qa` into `rc/dv`. Details: [`docs/RELEASE_FLOW.md`](docs/REL
 ### How to use GCP-DEPLOY
 
 Run it from **Actions → GCP-DEPLOY → Run workflow**, choosing an `action` and a
-`ref`. `rc/dv` is the default branch, so "Use workflow from" is already right.
+`ref`. **"Use workflow from" must be `main`** (the default branch): GCP only
+accepts GCP-DEPLOY as defined on `main`, and the builds run `main`'s gate
+scripts. The `ref` input still picks the app code (any branch for dv, `rc/dv`
+for QA, a tag for pd). Pipeline changes (workflow, `scripts/cb-*.sh`) therefore
+take effect once they reach `main`, i.e. after QA, release and `deploy-pd`.
 Each case below also shows the CLI equivalent.
 
 | Case | action | ref | Result |
@@ -97,13 +101,13 @@ Every push (feature branch or rc/dv) auto-deploys to dv. To deploy a specific
 ref manually:
 
 ```bash
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-dv -f ref=feat/my-change
+gh workflow run GCP-DEPLOY --ref main -f action=deploy-dv -f ref=feat/my-change
 ```
 
 **2. rc/dv → QA**
 
 ```bash
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-qa -f ref=rc/dv
+gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/dv
 ```
 
 The build fast-forwards `rc/qa` to `rc/dv`, deploys it, runs the smoke test and
@@ -113,8 +117,8 @@ if `rc/qa` has commits that are not in `rc/dv`.
 **3. Release the tested commit**
 
 ```bash
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=release              # next version
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=release -f ref=2.0.0 # forced version
+gh workflow run GCP-DEPLOY --ref main -f action=release              # next version
+gh workflow run GCP-DEPLOY --ref main -f action=release -f ref=2.0.0 # forced version
 ```
 
 The build checks that the current `rc/qa` commit has a successful `deploy/qa`
@@ -126,7 +130,7 @@ if there is nothing new since the last tag, or if the tag already exists.
 **4. Tag → production (approval)**
 
 ```bash
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-pd -f ref=1.4.0
+gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=1.4.0
 # then approve the waiting build:
 gcloud builds list --project aminesedki-rf2-devops --region europe-west9 --filter status=PENDING
 gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9
@@ -141,9 +145,9 @@ tag commit never passed QA or if `main` cannot fast-forward to it.
 ```bash
 git switch -c hotfix/fix-login origin/rc/qa
 # commit, push, PR hotfix/fix-login -> rc/qa, merge
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-qa -f ref=rc/qa
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=release
-gh workflow run GCP-DEPLOY --ref rc/dv -f action=deploy-pd -f ref=<new X.Y.Z>
+gh workflow run GCP-DEPLOY --ref main -f action=deploy-qa -f ref=rc/qa
+gh workflow run GCP-DEPLOY --ref main -f action=release
+gh workflow run GCP-DEPLOY --ref main -f action=deploy-pd -f ref=<new X.Y.Z>
 # finally PR rc/qa -> rc/dv with a merge commit (not squash)
 ```
 

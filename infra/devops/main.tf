@@ -455,10 +455,12 @@ resource "google_cloudbuild_trigger" "manual" {
   location        = var.region
   service_account = google_service_account.build[each.key].id
 
-  # manual trigger: started by GCP-DEPLOY; the build clones the repo itself
+  # manual trigger: started by GCP-DEPLOY. The fetched source is main (source
+  # of truth): every step runs the reviewed scripts from /workspace/scripts,
+  # while the app code to deploy is cloned from the requested ref.
   source_to_build {
     uri       = "https://github.com/${var.github_owner}/${var.github_repo}"
-    ref       = "refs/heads/rc/dv"
+    ref       = "refs/heads/main"
     repo_type = "GITHUB"
   }
 
@@ -475,14 +477,14 @@ resource "google_cloudbuild_trigger" "manual" {
       entrypoint = "bash"
       env = [
         "GIT_REF=$_GIT_REF",
-        "_MODE=$_MODE",
-        "_GITHUB_OWNER=$_GITHUB_OWNER",
-        "_GITHUB_REPO=$_GITHUB_REPO",
-        "_IMAGE_SOURCE=$_IMAGE_SOURCE",
-        "_PROJECT=$_PROJECT",
+        "_MODE=${each.value.manual_mode}",
+        "_GITHUB_OWNER=${var.github_owner}",
+        "_GITHUB_REPO=${var.github_repo}",
+        "_IMAGE_SOURCE=${each.value.image_source != null ? local.registry_path[each.value.image_source] : ""}",
+        "_PROJECT=${each.value.project_id}",
       ]
       secret_env = ["GITHUB_TOKEN"]
-      args       = ["-c", "${local.clone_script}\nbash scripts/cb-prepare.sh"]
+      args       = ["-c", "${local.clone_script}\nbash /workspace/scripts/cb-prepare.sh"]
     }
 
     step {
@@ -490,14 +492,14 @@ resource "google_cloudbuild_trigger" "manual" {
       entrypoint = "bash"
       dir        = "/workspace/repo"
       env = [
-        "_ENV=$_ENV",
-        "_SERVICE=$_SERVICE",
-        "_PROJECT=$_PROJECT",
-        "_REGION=$_REGION",
-        "_REPO=$_REPO",
-        "_REGISTRY_HOST=$_REGISTRY_HOST",
+        "_ENV=${each.key}",
+        "_SERVICE=${local.app[each.key].service}",
+        "_PROJECT=${each.value.project_id}",
+        "_REGION=${var.region}",
+        "_REPO=${google_artifact_registry_repository.app[each.key].repository_id}",
+        "_REGISTRY_HOST=${var.region}-docker.pkg.dev/${each.value.project_id}",
       ]
-      args = ["scripts/cb-build.sh"]
+      args = ["/workspace/scripts/cb-build.sh"]
     }
 
     step {
@@ -505,14 +507,14 @@ resource "google_cloudbuild_trigger" "manual" {
       entrypoint = "bash"
       dir        = "/workspace/repo"
       env = [
-        "_ENV=$_ENV",
-        "_SERVICE=$_SERVICE",
-        "_PROJECT=$_PROJECT",
-        "_REGION=$_REGION",
-        "_RUNTIME_SA=$_RUNTIME_SA",
-        "_MODE=$_MODE",
+        "_ENV=${each.key}",
+        "_SERVICE=${local.app[each.key].service}",
+        "_PROJECT=${each.value.project_id}",
+        "_REGION=${var.region}",
+        "_RUNTIME_SA=${local.app[each.key].runtime_sa}",
+        "_MODE=${each.value.manual_mode}",
       ]
-      args = ["scripts/cb-deploy.sh"]
+      args = ["/workspace/scripts/cb-deploy.sh"]
     }
 
     # release mode: fast-forward main to the deployed tag
@@ -520,8 +522,8 @@ resource "google_cloudbuild_trigger" "manual" {
       name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
       entrypoint = "bash"
       dir        = "/workspace/repo"
-      env        = ["_MODE=$_MODE", "GIT_REF=$_GIT_REF"]
-      args       = ["scripts/cb-finalize.sh"]
+      env        = ["_MODE=${each.value.manual_mode}", "GIT_REF=$_GIT_REF"]
+      args       = ["/workspace/scripts/cb-finalize.sh"]
     }
 
     step {
@@ -529,17 +531,17 @@ resource "google_cloudbuild_trigger" "manual" {
       entrypoint = "bash"
       dir        = "/workspace/repo"
       env = [
-        "_ENV=$_ENV",
-        "_SERVICE=$_SERVICE",
-        "_PROJECT=$_PROJECT",
-        "_REGION=$_REGION",
-        "_GITHUB_OWNER=$_GITHUB_OWNER",
-        "_GITHUB_REPO=$_GITHUB_REPO",
+        "_ENV=${each.key}",
+        "_SERVICE=${local.app[each.key].service}",
+        "_PROJECT=${each.value.project_id}",
+        "_REGION=${var.region}",
+        "_GITHUB_OWNER=${var.github_owner}",
+        "_GITHUB_REPO=${var.github_repo}",
         "_BUILD_ID=$_BUILD_ID",
         "_BUILD_PROJECT=${var.devops_project_id}",
       ]
       secret_env = ["GITHUB_TOKEN"]
-      args       = ["scripts/cb-status.sh"]
+      args       = ["/workspace/scripts/cb-status.sh"]
     }
 
     available_secrets {
@@ -550,21 +552,10 @@ resource "google_cloudbuild_trigger" "manual" {
     }
   }
 
+  # only the ref is chosen at run time; everything else is fixed in the steps
   substitutions = {
-    _ENV           = each.key
-    _MODE          = each.value.manual_mode
-    _SERVICE       = local.app[each.key].service
-    _PROJECT       = each.value.project_id
-    _REGION        = var.region
-    _REGISTRY_HOST = "${var.region}-docker.pkg.dev/${each.value.project_id}"
-    _REPO          = google_artifact_registry_repository.app[each.key].repository_id
-    _RUNTIME_SA    = local.app[each.key].runtime_sa
-    _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
-    _GITHUB_OWNER  = var.github_owner
-    _GITHUB_REPO   = var.github_repo
-    _GIT_REF       = "rc/dv"
-    _BUILD_ID      = "$${BUILD_ID}"
-    _IMAGE_SOURCE  = each.value.image_source != null ? local.registry_path[each.value.image_source] : ""
+    _GIT_REF  = "rc/dv"
+    _BUILD_ID = "$${BUILD_ID}"
   }
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
@@ -602,7 +593,7 @@ resource "google_cloudbuild_trigger" "release" {
 
   source_to_build {
     uri       = "https://github.com/${var.github_owner}/${var.github_repo}"
-    ref       = "refs/heads/rc/qa"
+    ref       = "refs/heads/main"
     repo_type = "GITHUB"
   }
 
@@ -615,14 +606,14 @@ resource "google_cloudbuild_trigger" "release" {
       env = [
         "GIT_REF=rc/qa",
         "VERSION_OVERRIDE=$_VERSION",
-        "_GITHUB_OWNER=$_GITHUB_OWNER",
-        "_GITHUB_REPO=$_GITHUB_REPO",
+        "_GITHUB_OWNER=${var.github_owner}",
+        "_GITHUB_REPO=${var.github_repo}",
         "_TAGGER_EMAIL=${google_service_account.release.email}",
         "_QA_IMAGES=${local.registry_path[local.promote_env]}",
         "_QA_PROJECT=${var.envs[local.promote_env].project_id}",
       ]
       secret_env = ["GITHUB_TOKEN"]
-      args       = ["-c", "${local.clone_script}\nbash scripts/cb-release.sh"]
+      args       = ["-c", "${local.clone_script}\nbash /workspace/scripts/cb-release.sh"]
     }
 
     available_secrets {
@@ -634,9 +625,7 @@ resource "google_cloudbuild_trigger" "release" {
   }
 
   substitutions = {
-    _GITHUB_OWNER = var.github_owner
-    _GITHUB_REPO  = var.github_repo
-    _VERSION      = ""
+    _VERSION = ""
   }
 
   depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
@@ -761,8 +750,8 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.workflow"   = "assertion.workflow_ref"
   }
 
-  # only the GCP-DEPLOY workflow of this repository
-  attribute_condition = "assertion.repository == '${var.github_owner}/${var.github_repo}' && assertion.workflow_ref.startsWith('${var.github_owner}/${var.github_repo}/.github/workflows/gcp-deploy.yml@')"
+  # only GCP-DEPLOY as defined on main (source of truth), run from main
+  attribute_condition = "assertion.repository == '${var.github_owner}/${var.github_repo}' && assertion.workflow_ref == '${var.github_owner}/${var.github_repo}/.github/workflows/gcp-deploy.yml@refs/heads/main' && assertion.ref == 'refs/heads/main'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
