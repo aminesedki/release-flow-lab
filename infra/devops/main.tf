@@ -420,7 +420,7 @@ resource "google_cloudbuild_trigger" "manual" {
       name       = "alpine/git:latest"
       entrypoint = "sh"
       env        = ["GIT_REF=$_GIT_REF"]
-      args       = ["-c", "git clone --depth 1 --branch \"$$GIT_REF\" https://github.com/${var.github_owner}/${var.github_repo}.git /workspace/app && cd /workspace/app && git rev-parse HEAD"]
+      args       = ["-c", "git clone --depth 1 --branch \"$$GIT_REF\" https://github.com/${var.github_owner}/${var.github_repo}.git /workspace/app && cd /workspace/app && git rev-parse HEAD && date +%s > /workspace/build_start"]
     }
 
     step {
@@ -452,6 +452,29 @@ resource "google_cloudbuild_trigger" "manual" {
       ]
       args = ["scripts/cb-deploy.sh"]
     }
+
+    step {
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      dir        = "/workspace/app"
+      env = [
+        "_ENV=$_ENV",
+        "_SERVICE=$_SERVICE",
+        "_PROJECT=$_PROJECT",
+        "_REGION=$_REGION",
+        "_GITHUB_OWNER=$_GITHUB_OWNER",
+        "_GITHUB_REPO=$_GITHUB_REPO",
+      ]
+      secret_env = ["GITHUB_TOKEN"]
+      args       = ["scripts/cb-status.sh"]
+    }
+
+    available_secrets {
+      secret_manager {
+        env          = "GITHUB_TOKEN"
+        version_name = "projects/${var.devops_project_id}/secrets/github-token/versions/latest"
+      }
+    }
   }
 
   substitutions = {
@@ -463,6 +486,8 @@ resource "google_cloudbuild_trigger" "manual" {
     _REPO          = google_artifact_registry_repository.app[each.key].repository_id
     _RUNTIME_SA    = local.app[each.key].runtime_sa
     _LOGS_BUCKET   = google_storage_bucket.cb_logs.url
+    _GITHUB_OWNER  = var.github_owner
+    _GITHUB_REPO   = var.github_repo
     _GIT_REF       = "$(body.ref)"
   }
 
