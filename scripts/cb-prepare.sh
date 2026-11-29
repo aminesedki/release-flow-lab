@@ -48,8 +48,7 @@ case "$_MODE" in
     version=$ref
     [[ -n ${_IMAGE_SOURCE:-} ]] || fail "release mode needs _IMAGE_SOURCE (image_source in terraform.tfvars)"
     export CLOUDSDK_BILLING_QUOTA_PROJECT="$_PROJECT"
-    digest=$(gcloud artifacts docker images describe "$_IMAGE_SOURCE/app:$ref" \
-      --format 'value(image_summary.digest)') ||
+    digest=$(image_digest "$_IMAGE_SOURCE/app" "$ref") ||
       fail "no tested image $_IMAGE_SOURCE/app:$ref (the release step tags the QA image)"
     echo "$_IMAGE_SOURCE/app@$digest" > /workspace/image.env
     echo "build once: deploying the QA-tested image $_IMAGE_SOURCE/app@$digest"
