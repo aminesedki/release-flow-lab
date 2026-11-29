@@ -1,49 +1,76 @@
 name: GCP-DEPLOY
 
-# Manual deploy of any branch or tag to dv, qa (or pd when billing returns).
-# Cloud Build performs the GCP deployment via a webhook trigger; this workflow
-# only dispatches it. No listener, no automatic deploys.
+# Single manual entry point of the release flow. This job only dispatches a
+# Cloud Build webhook trigger; every check, git operation and deploy runs in
+# Cloud Build (infra/devops/main.tf, scripts/cb-*.sh).
+#
+#   deploy-dv   ref = any branch/tag            -> deploy to dv
+#   deploy-qa   ref = rc/dv (default)           -> fast-forward rc/qa, deploy to qa
+#               ref = rc/qa                     -> redeploy rc/qa (after a hotfix)
+#   release     ref = optional X.Y.Z override   -> tag the QA-tested rc/qa commit
+#   deploy-pd   ref = X.Y.Z                     -> approval, deploy to pd, fast-forward main
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: "dv | qa | pd"
+      action:
+        description: "What to run"
         required: true
+        type: choice
+        options: [deploy-dv, deploy-qa, release, deploy-pd]
+        default: deploy-dv
+      ref:
+        description: "deploy-dv: branch/tag · deploy-qa: rc/dv or rc/qa · release: optional X.Y.Z · deploy-pd: X.Y.Z"
+        required: false
         type: string
-        default: dv
-      git_ref:
-        description: "Branch or tag to deploy (e.g. main, 1.4.0-rc.1)"
-        required: true
-        type: string
-        default: main
 
 permissions:
   contents: read
 
 jobs:
-  deploy:
+  dispatch:
     runs-on: ubuntu-latest
     steps:
-      - name: Validate inputs
+      - name: Resolve target
+        id: target
+        env:
+          ACTION: ${{ inputs.action }}
+          REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-          [[ "${{ inputs.environment }}" =~ ^(dv|qa|pd)$ ]] || { echo "::error::environment must be dv, qa or pd"; exit 1; }
-          [[ -n "${{ inputs.git_ref }}" ]] || { echo "::error::git_ref is required"; exit 1; }
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          case "$ACTION" in
+            deploy-dv) target=DV; REF=${REF:-rc/dv}; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+            deploy-qa)
+              REF=${REF:-rc/dv}
+              [[ $REF =~ ^rc/(dv|qa)$ ]] || { echo "::error::deploy-qa takes rc/dv or rc/qa"; exit 1; }
+              target=QA; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+            release)
+              [[ -z $REF || $REF =~ $semver ]] || { echo "::error::release takes an optional X.Y.Z (no v)"; exit 1; }
+              target=RELEASE; body=$(jq -nc --arg v "$REF" '{version:$v}') ;;
+            deploy-pd)
+              [[ $REF =~ $semver ]] || { echo "::error::deploy-pd takes a stable tag X.Y.Z"; exit 1; }
+              target=PD; body=$(jq -nc --arg r "$REF" '{ref:$r}') ;;
+          esac
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "body=$body" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch Cloud Build webhook
         env:
-          WEBHOOK_URL: ${{ vars[format('WEBHOOK_URL_{0}', inputs.environment)] }}
-          WEBHOOK_KEY: ${{ secrets[format('WEBHOOK_KEY_{0}', inputs.environment)] }}
+          WEBHOOK_URL: ${{ vars[format('WEBHOOK_URL_{0}', steps.target.outputs.target)] }}
+          WEBHOOK_KEY: ${{ secrets[format('WEBHOOK_KEY_{0}', steps.target.outputs.target)] }}
           CB_API_KEY: ${{ secrets.CB_API_KEY }}
-          GIT_REF: ${{ inputs.git_ref }}
+          BODY: ${{ steps.target.outputs.body }}
+          ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
+          [[ -n $WEBHOOK_URL && -n $WEBHOOK_KEY ]] || { echo "::error::webhook not configured for $ACTION"; exit 1; }
           trigger_name=$(basename "$WEBHOOK_URL" | cut -d: -f1)
           project_id=$(echo "$WEBHOOK_URL" | sed -n 's|.*projects/\([^/]*\)/locations.*|\1|p')
-          response=$(curl -sS -X POST \
-            -H "Content-type: application/json" \
-            -d "{\"ref\": \"$GIT_REF\"}" \
+          response=$(curl -sS -X POST -H "Content-type: application/json" -d "$BODY" \
             "$WEBHOOK_URL?key=$CB_API_KEY&secret=$WEBHOOK_KEY&trigger=$trigger_name&projectId=$project_id")
           [[ $response != *'"error"'* ]] || { echo "::error::webhook rejected: $response"; exit 1; }
-          echo "Webhook accepted (${{ inputs.environment }} <- $GIT_REF)"
-          echo "Cloud Build history: https://console.cloud.google.com/cloud-build/builds;region=europe-west9?project=424200997337"
+          echo "Webhook accepted: $ACTION $BODY"
+          echo "Cloud Build history: https://console.cloud.google.com/cloud-build/builds;region=europe-west9?project=$project_id"
+          if [[ $ACTION == deploy-pd ]]; then
+            echo "::notice::pd build waits for approval: approve it in the Cloud Build console (or gcloud builds approve)"
+          fi

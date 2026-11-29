@@ -39,3 +39,14 @@ output "manual_deploy_webhook_keys" {
   value       = { for env, v in google_secret_manager_secret_version.webhook_key : env => v.secret_data }
   sensitive   = true
 }
+
+output "release_webhook" {
+  description = "Release (tagging) webhook URL"
+  value       = "https://cloudbuild.googleapis.com/v1/projects/${var.devops_project_id}/locations/${var.region}/triggers/${google_cloudbuild_trigger.release.name}:webhook"
+}
+
+output "release_webhook_key" {
+  description = "Release webhook secret value (store as GitHub secret WEBHOOK_KEY_RELEASE)"
+  value       = google_secret_manager_secret_version.webhook_key_release.secret_data
+  sensitive   = true
+}

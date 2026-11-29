@@ -1,6 +1,6 @@
 # Release Flow Lab
 
-A small FastAPI service used to demonstrate a protected, multi-environment Git release strategy. Branch/tag pushes preview in development, QA candidate tags test selected commits, and stable tags release to production when pd billing is enabled.
+A small FastAPI service used to demonstrate a protected, multi-environment Git release strategy with manual control: work merges into `rc/dv` (auto-deployed to dv), and promotion to QA, release tagging and the production deploy are manual GCP-DEPLOY runs executed by Cloud Build.
 
 ## Application
 
@@ -45,36 +45,26 @@ docker run --rm -p 8000:8000 release-flow-lab:local
 ## Release flow
 
 ```text
-any branch/tag -> dv; QA candidate tag -> qa; stable tag X.Y.Z -> pd
-
-hotfix/* ---------------------------------------------------------------------> main
+feat/*, fix/* ...  --(PR)-->              rc/dv  -> dv (auto)
+rc/dv  --(GCP-DEPLOY deploy-qa)-->        rc/qa  -> qa
+rc/qa  --(GCP-DEPLOY release)-->          tag X.Y.Z on the QA-tested commit
+X.Y.Z  --(GCP-DEPLOY deploy-pd, approval)-> pd, main fast-forwards to the tag
 ```
 
 | Environment | Project | Deploy source |
 |---|---|---|
-| `dv` | `aminesedki-rf2-dv` | any branch or tag |
-| `qa` | `aminesedki-rf2-qa` | candidate tags `MAJOR.MINOR.PATCH-rc.N` from `rc/qa` or `main` |
-| `pd` | `aminesedki-rf2-pd` | stable tag `MAJOR.MINOR.PATCH` only (billing pending) |
+| `dv` | `aminesedki-rf2-dv` | every branch/tag push, or GCP-DEPLOY `deploy-dv` |
+| `qa` | `aminesedki-rf2-qa` | GCP-DEPLOY `deploy-qa` (`rc/qa`, fast-forwarded from `rc/dv`) |
+| `pd` | `aminesedki-rf2-pd` | GCP-DEPLOY `deploy-pd` with a QA-tested stable tag (billing pending) |
 
-Changes are integrated through PRs. Any branch or tag push can preview in dv; PR checks enforce branch direction, conventional titles and tests. Candidate tags can be created on commits reachable from `rc/qa` or `main` and deploy to QA. `main` accepts promotion PRs from `rc/qa` or urgent `hotfix/*` branches.
+GCP-DEPLOY is the only manual entry point; its GitHub job just dispatches a
+Cloud Build webhook trigger in `aminesedki-rf2-devops`, where every check, git
+operation (fast-forwards, tags, releases) and deploy runs. Each deploy ends with
+a smoke test and a `deploy/<env>` commit status linking to the build log.
+Images of stable versions are also tagged `app:X.Y.Z` for rollbacks.
 
-Preview a local release from clean, up-to-date `main`:
-
-```bash
-./scripts/release.sh --dry-run  # preview without changing files
-./scripts/release.sh          # calculate the next SemVer version
-./scripts/release.sh 1.3.0    # or specify a version explicitly
-```
-
-The local script updates `CHANGELOG.md`, `pyproject.toml` and `uv.lock`, then creates an annotated stable `X.Y.Z` tag and GitHub Release. `feat` bumps MINOR, `fix` and maintenance changes bump PATCH, and `BREAKING CHANGE` bumps MAJOR. For controlled releases, manually run Release tag generator from Actions after the QA candidate passes and its commit is on `main`.
-
-For urgent production fixes, branch from `main` as `hotfix/<ticket>-<desc>`, PR into `main`, merge, then run the release script. Merge the fix back into the normal release flow afterward.
-
-### Build and deployment visibility
-
-Cloud Build runs in the dedicated `aminesedki-rf2-devops` project. The dv trigger builds and pushes images for any branch or tag. A candidate tag such as `1.4.0-rc.1` deploys to QA only if its commit is reachable from `rc/qa` or `main`. After QA passes and the candidate is promoted through `rc/qa` into `main`, manually dispatch Release tag generator to create a stable `1.4.0` tag (no `v` prefix). Stable tags deploy to pd when pd billing is enabled. Every deployment runs smoke checks against `/health` and `/version`.
-
-Each build appears as a native GitHub check run with status, start/end times, build-log output and a Cloud Build console link. The GitHub Deployments page mirrors those check runs with status, live service URL and build link. Release images are tagged `app:X.Y.Z` to support rollbacks.
+Hotfixes go `hotfix/*` → PR into `rc/qa` → redeploy QA → release → deploy-pd,
+then back-merge `rc/qa` into `rc/dv`. Details: [`docs/RELEASE_FLOW.md`](docs/RELEASE_FLOW.md).
 
 Cloud Monitoring checks `/health` every minute from three regions and emails the configured address if an environment is down for five minutes. Artifact Analysis vulnerability scanning is enabled for pushed images.
 

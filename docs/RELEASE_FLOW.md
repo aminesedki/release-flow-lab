@@ -1,50 +1,61 @@
 # Release flow
 
+```text
+feat/*, fix/* ...  --(PR, manual merge)-->  rc/dv     -> dv (auto on every push)
+rc/dv              --(GCP-DEPLOY deploy-qa)-->  rc/qa -> qa  (fast-forward + deploy)
+rc/qa              --(GCP-DEPLOY release)-->  tag X.Y.Z on the QA-tested commit
+tag X.Y.Z          --(GCP-DEPLOY deploy-pd, approval)-->  pd, then main fast-forwards to the tag
 ```
-any branch/tag -> dv; candidate tag -> qa; stable tag X.Y.Z -> pd
-```
 
-## Deploy paths
+Everything after the PR merge is a manual **GCP-DEPLOY** run (Actions tab).
+The GitHub job only dispatches a Cloud Build webhook trigger in
+`aminesedki-rf2-devops`; all checks, git operations and deploys run in Cloud
+Build (`infra/devops/main.tf`, `scripts/cb-*.sh`).
 
-Any branch or tag push builds and deploys to dv. A candidate tag such as
-`1.4.0-rc.1` builds and deploys to QA only if its commit is reachable from
-`rc/qa` or `main`. Stable numeric tags (`1.4.0`, no `v` prefix) deploy to pd
-when its billing link is available. Every deployment runs a smoke test
-(`scripts/cb-smoke.sh`) that checks `/health` and `/version`.
+## GCP-DEPLOY actions
 
-## Monitoring
+| action      | ref                          | Cloud Build does |
+|-------------|------------------------------|------------------|
+| `deploy-dv` | any branch or tag (default `rc/dv`) | deploy that ref to dv |
+| `deploy-qa` | `rc/dv` (default)            | fast-forward `rc/qa` to `rc/dv`, deploy `rc/qa` to qa |
+|             | `rc/qa`                      | redeploy `rc/qa` as is (after a hotfix) |
+| `release`   | optional `X.Y.Z` override    | tag the current `rc/qa` commit `X.Y.Z` + GitHub Release |
+| `deploy-pd` | stable tag `X.Y.Z`           | wait for approval, deploy to pd, fast-forward `main` to the tag |
 
-Each environment has a Cloud Monitoring uptime check on `/health` (60 s
-interval, 3 regions) and an email alert for 5 minutes of failed checks.
-Artifact Analysis vulnerability scanning is enabled for images pushed to the
-environment registries (`containerscanning` API).
+Gates:
 
-## Tooling
+- **deploy-qa** refuses when `rc/qa` has commits that are not in `rc/dv`
+  (a hotfix that was not back-merged): no merge, no force push.
+- **release** requires a successful `deploy/qa` commit status on the `rc/qa`
+  commit, i.e. that exact commit was deployed to QA and passed the smoke test.
+  The version is computed from Conventional Commits since the last stable tag.
+- **deploy-pd** requires a stable tag whose commit has a successful
+  `deploy/qa` status and that `main` can fast-forward to. The build waits for
+  approval (Cloud Build console > History > Approve, or
+  `gcloud builds approve <build-id> --project aminesedki-rf2-devops --region europe-west9`).
 
-- `./scripts/release.sh --dry-run` — preview the computed version and changelog
-  without committing or tagging.
-- `./scripts/rollback.sh <dv|qa|pd> <X.Y.Z>` — roll an environment to a
-  released image `app:X.Y.Z` and verify `/version`.
-- Terraform static checks run on PRs touching `infra/**`:
-  `terraform fmt -check -recursive` + `terraform validate` per stack
-  (no cloud credentials in CI; applies stay human-run).
+Every deploy ends with a smoke test (`scripts/cb-smoke.sh`: `/health` +
+`/version`) and, for GCP-DEPLOY builds, a `deploy/<env>` commit status with the
+duration and a Cloud Build log link. If a step fails, no status is posted.
 
 ## Branches
 
-| Branch       | Role                                    | Deployed to | Cloud Build trigger |
-|--------------|-----------------------------------------|-------------|---------------------|
-| `rc/dv`      | integration of work branches            | dv          | push to `rc/dv`     |
-| `rc/qa`      | QA staging / promotion branch           | qa          | QA candidate tags only |
-| `main`       | production release source               | pd          | stable tags `X.Y.Z` only |
-| `hotfix/*`   | urgent fixes proposed directly to main  | none directly | merged to main, then released by tag |
+| Branch     | Role                         | Moves by |
+|------------|------------------------------|----------|
+| `rc/dv`    | integration of work branches | PR merge |
+| `rc/qa`    | what is (or was last) in QA  | GCP-DEPLOY deploy-qa fast-forward, or hotfix PR |
+| `main`     | what is in production        | GCP-DEPLOY deploy-pd fast-forward only |
+| `hotfix/*` | urgent fixes                 | PR into `rc/qa` |
 
-## Merge rules (enforced by CI + GitHub rulesets)
+History stays linear: `main` ⊆ `rc/qa` ⊆ `rc/dv`.
 
-| Into   | Allowed from |
-|--------|--------------|
-| `rc/dv`| `feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, `perf/*`, `ci/*`, `test/*`, `build/*`, `dependabot/*` |
-| `rc/qa`| `rc/dv` only |
-| `main` | `rc/qa` only (plus `hotfix/*`) |
+## Merge rules (CI `branch-policy` + GitHub rulesets)
+
+| Into    | Allowed from |
+|---------|--------------|
+| `rc/dv` | `feat/*`, `fix/*`, `docs/*`, `chore/*`, `refactor/*`, `perf/*`, `ci/*`, `test/*`, `build/*`, `dependabot/*`, `rc/qa` (back-merge) |
+| `rc/qa` | `hotfix/*` only |
+| `main`  | no PRs |
 
 - PR titles follow Conventional Commits: `feat(scope): summary`
 - 1 approving review, stale review dismissal, no force push
@@ -52,85 +63,40 @@ environment registries (`containerscanning` API).
 
 ## Versions and tags
 
-Stable release tags are `MAJOR.MINOR.PATCH`; QA candidate tags are
-`MAJOR.MINOR.PATCH-rc.N` (neither uses a `v` prefix):
+Stable release tags are `MAJOR.MINOR.PATCH`, no `v` prefix (legacy `v` tags
+are still read when computing the next version):
 
 - `BREAKING CHANGE` or `!` → bump MAJOR
 - `feat:` → bump MINOR
 - anything else (`fix:`, `docs:`, `chore:`, ...) → bump PATCH
 
-The bump considers all commits since the previous stable tag. If an unreleased
-`feat:` is already on `main`, a hotfix release can still be a MINOR bump rather
-than a PATCH bump.
-
-### Releasing
-
-For a local full release from `main`, with an up-to-date clean tree:
-
-```bash
-./scripts/release.sh            # computes next version from commits
-./scripts/release.sh 1.2.3      # or force a version
-```
-
-The local script:
-
-1. computes the next semver from Conventional Commits since the last tag
-2. updates `pyproject.toml`, `uv.lock` and `CHANGELOG.md`
-3. creates annotated stable tag `X.Y.Z` on `main` and pushes
-4. creates the GitHub Release with the changelog section as notes
-
-The local script does not verify QA. For the gated path, use the manual
-**Release tag generator** workflow from the Actions tab on `main`, after QA
-passes and the candidate commit has been promoted into `main`. Supply the QA
-candidate tag; the workflow verifies its successful QA check and main ancestry,
-calculates the next stable version from existing tags/commits, and creates the
-no-v stable tag and GitHub Release. It does not run automatically. Release tags
-cannot be deleted through normal pushes.
-
-### QA candidate tags and manual release generation
-
-Create a candidate tag on a commit reachable from `rc/qa` or `main`:
-
-```bash
-git tag -a 1.4.0-rc.1 <commit-sha> -m "QA candidate 1.4.0-rc.1"
-git push origin 1.4.0-rc.1
-```
-
-The candidate deploys to dv and QA. The QA pipeline validates that the tag's
-commit is reachable from `rc/qa` or `main`. After QA passes, promote the
-candidate through `rc/qa` into `main`, then manually run **Release tag
-generator** from the Actions tab on `main` with the candidate tag. It verifies
-QA success and main ancestry before calculating the next stable version.
+QA builds report `0.0.0-qa.<sha>` on `/version`, dv builds `0.0.0-dev.<sha>`
+(or the ref name for GCP-DEPLOY), pd the tag. Release tags cannot be deleted.
 
 ## Hotfixes
 
-Bypass the rc chain for urgent fixes:
+1. `git switch -c hotfix/<ticket>-<desc> origin/rc/qa`
+2. commit the fix, PR `hotfix/*` → `rc/qa`, merge
+3. GCP-DEPLOY `deploy-qa` with ref `rc/qa` (redeploy QA)
+4. GCP-DEPLOY `release`, then `deploy-pd` with the new tag
+5. PR `rc/qa` → `rc/dv` with a **merge commit** (not squash), so the next
+   `deploy-qa` can fast-forward again
 
-1. `git switch -c hotfix/<ticket>-<desc> main`
-2. commit the fix (+ test updates), push, PR `hotfix/*` -> `main`
-   (the only allowed targets for `hotfix/*` are `main`)
-3. after CI passes and merge: run the manual Release tag generator — a `fix:` bumps PATCH
-   when there are no unreleased `feat:` or breaking commits since the last tag;
-   tag and release to `pd`
+## Monitoring
+
+Each environment has a Cloud Monitoring uptime check on `/health` (60 s
+interval, 3 regions) and an email alert for 5 minutes of failed checks.
+Artifact Analysis vulnerability scanning is enabled for pushed images.
 
 ## Rollback
 
-Release images are pushed twice: `app:<short-sha>` and `app:<X.Y.Z>` (tag
-builds). `APP_VERSION` is baked into the image, so a rollback reports the
+Stable versions are pushed as `app:<X.Y.Z>` in addition to the unique build
+tag. `APP_VERSION` is baked into the image, so a rollback reports the
 rolled-back version.
 
 ```bash
-# roll pd back to a previous release
-gcloud run deploy release-flow-lab \
-  --image europe-west9-docker.pkg.dev/aminesedki-rf2-pd/release-flow-lab-images/app:X.Y.Z \
-  --project aminesedki-rf2-pd --region europe-west9
-
-# list available versions
-gcloud artifacts docker images list \
-  europe-west9-docker.pkg.dev/aminesedki-rf2-pd/release-flow-lab-images/app \
-  --include-tags --project aminesedki-rf2-pd
+./scripts/rollback.sh <dv|qa|pd> <X.Y.Z>
 ```
 
-Roll forward by re-deploying the newer `app:X.Y.Z` image. Never
-`terraform apply` the app stack to change images — Cloud Build owns them
+Never `terraform apply` the app stack to change images: Cloud Build owns them
 (terraform ignores the image field).

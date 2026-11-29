@@ -4,6 +4,9 @@
 set -euxo pipefail
 export NO_COLOR=1
 
+# manual (webhook) builds: version chosen by cb-prepare.sh
+MANUAL_VERSION=${MANUAL_VERSION:-$(cat /workspace/version 2>/dev/null || true)}
+
 if [ -n "${MANUAL_VERSION:-}" ]; then
   VERSION="$MANUAL_VERSION"
 elif [ -n "${TAG_NAME:-}" ]; then
@@ -25,8 +28,8 @@ docker build --build-arg APP_VERSION="$VERSION" -t "$IMAGE" . 2>&1 |
   sed -r 's/\x1B\[[0-9;]*[mK]//g'
 docker push "$IMAGE"
 
-# release builds also push the image under its version tag (rollback friendly)
-if [ -n "${TAG_NAME:-}" ]; then
+# stable versions also push the image under the version tag (rollback.sh)
+if [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   VERSION_IMAGE="${IMAGE%:*}:$VERSION"
   docker tag "$IMAGE" "$VERSION_IMAGE"
   docker push "$VERSION_IMAGE"

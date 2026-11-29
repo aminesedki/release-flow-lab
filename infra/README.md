@@ -66,11 +66,18 @@ in `gs://cloudbuild-logs-aminesedki-rf2-devops`.
 
 ## Pipeline model
 
-- dv: any branch or tag builds and deploys to the dv project.
-- qa: tags shaped `MAJOR.MINOR.PATCH-rc.N` deploy only when the tag commit is
-  reachable from `rc/dv` or `main`.
-- pd: stable `MAJOR.MINOR.PATCH` tags only; pd waits for billing to be enabled.
-- `infra/app/envs/np` and the old np project were removed from the active lab.
+- dv: any branch or tag push builds and deploys (`deploy-*-dv`, `release-*-dv`).
+- Manual webhook triggers `manual-release-flow-lab-<env>` (GCP-DEPLOY), whose
+  behavior comes from `manual_mode` in `terraform.tfvars`:
+  `any` (dv), `promote` (qa: fast-forward rc/qa to rc/dv, deploy), `release`
+  (pd: QA-tested stable tag, approval, deploy, fast-forward main).
+- `release-tag-release-flow-lab` (GCP-DEPLOY release) tags the QA-tested rc/qa
+  commit; its service account has no deploy permissions.
+- pd waits for billing; re-add the commented `pd` block in `terraform.tfvars`.
 
-The GCP-DEPLOY GitHub workflow mirrors Cloud Build check runs into GitHub
-Deployments; it does not authenticate to GCP or run the deployment itself.
+GitHub configuration used by GCP-DEPLOY: secrets `CB_API_KEY`,
+`WEBHOOK_KEY_<DV|QA|PD|RELEASE>` (from the `manual_deploy_webhook_keys` /
+`release_webhook_key` outputs) and variables `WEBHOOK_URL_<DV|QA|PD|RELEASE>`
+(`manual_deploy_webhooks` / `release_webhook` outputs). The builds use the
+`github-token` Secret Manager secret (admin token: it pushes rc/qa and main
+fast-forwards past the rulesets, tags and releases).

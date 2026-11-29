@@ -42,5 +42,16 @@ variable "envs" {
     watch_tags   = optional(bool, false)
     watch_branch = optional(bool, true)
     tag_pattern  = optional(string)
+    # manual (GCP-DEPLOY) webhook build behavior:
+    #   any     - deploy the requested branch/tag as is (dv)
+    #   promote - fast-forward rc/qa to rc/dv, then deploy rc/qa (qa)
+    #   release - deploy a QA-tested stable tag, then fast-forward main (pd)
+    manual_mode = optional(string, "any")
+    approval    = optional(bool, false) # manual build waits for approval
   }))
+
+  validation {
+    condition     = alltrue([for e in var.envs : contains(["any", "promote", "release"], e.manual_mode)])
+    error_message = "manual_mode must be any, promote or release."
+  }
 }

@@ -193,7 +193,7 @@ resource "google_artifact_registry_repository_iam_policy" "app" {
 }
 
 # ------------------------------------------------------------------
-# Cloud Build triggers (all branches/tags to dv, candidate tags to qa, stable tags to pd)
+# Automatic Cloud Build triggers (dv only: every branch and tag push)
 # ------------------------------------------------------------------
 resource "google_cloudbuild_trigger" "branch" {
   # pd (prod) deploys tagged releases only: watch_branch = false there
@@ -237,7 +237,7 @@ resource "google_cloudbuild_trigger" "branch" {
   depends_on = [google_project_service.devops_apis]
 }
 
-# Optional tag trigger: any tag for dv, QA candidate tags for qa, stable tags for pd
+# Optional tag trigger (envs with watch_tags; dv: any tag)
 resource "google_cloudbuild_trigger" "tags" {
   for_each = { for env, e in var.envs : env => e if e.watch_tags }
 
@@ -361,8 +361,11 @@ resource "google_monitoring_alert_policy" "env_uptime" {
 
 # ------------------------------------------------------------------
 # Manual deploys: webhook triggers per environment (called by GCP-DEPLOY)
-# The payload {"ref": "..."} selects the branch or tag to deploy; APP_VERSION
-# is set to the ref so /version reports what was manually deployed.
+# The payload {"ref": "..."} selects the branch or tag; the env's manual_mode
+# decides what the build does with it (scripts/cb-prepare.sh):
+#   dv any     -> deploy the ref as is
+#   qa promote -> fast-forward rc/qa to rc/dv (or redeploy rc/qa), deploy rc/qa
+#   pd release -> QA-tested stable tag only, approval, deploy, fast-forward main
 resource "google_secret_manager_secret" "webhook_key" {
   for_each = var.envs
 
@@ -400,12 +403,44 @@ resource "google_secret_manager_secret_iam_member" "webhook_key" {
   member    = "serviceAccount:service-${data.google_project.devops.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
 }
 
+# GitHub token (Secret Manager, created outside Terraform): clones, branch
+# fast-forwards, tags, releases and commit statuses from the builds
+resource "google_secret_manager_secret_iam_member" "github_token" {
+  for_each = merge(
+    { for env, sa in google_service_account.build : env => sa.email },
+    { release = google_service_account.release.email },
+  )
+
+  project   = var.devops_project_id
+  secret_id = "github-token"
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value}"
+}
+
+locals {
+  # step 1 of every manual build: authenticated full clone, then check out the
+  # requested ref (tag, remote branch or commit) detached
+  clone_script = <<-EOT
+    set -euo pipefail
+    date +%s > /workspace/build_start
+    git clone --quiet "https://x-access-token:$$GITHUB_TOKEN@github.com/${var.github_owner}/${var.github_repo}.git" /workspace/app
+    cd /workspace/app
+    git fetch --quiet --tags --force origin
+    sha=$$(git rev-parse --verify -q "refs/tags/$$GIT_REF^{commit}" \
+      || git rev-parse --verify -q "refs/remotes/origin/$$GIT_REF^{commit}" \
+      || git rev-parse --verify -q "$$GIT_REF^{commit}") \
+      || { echo "unknown ref: $$GIT_REF"; exit 1; }
+    git checkout --quiet --detach "$$sha"
+    echo "ref $$GIT_REF -> $$sha"
+  EOT
+}
+
 resource "google_cloudbuild_trigger" "manual" {
   for_each = var.envs
 
   project         = var.devops_project_id
   name            = "manual-${var.app_name}-${each.key}"
-  description     = "Manual deploy of a branch or tag to ${each.key} (GCP-DEPLOY workflow)"
+  description     = "GCP-DEPLOY ${each.key} (${each.value.manual_mode})"
   location        = var.region
   service_account = google_service_account.build[each.key].id
 
@@ -413,14 +448,25 @@ resource "google_cloudbuild_trigger" "manual" {
     secret = google_secret_manager_secret_version.webhook_key[each.key].id
   }
 
+  approval_config {
+    approval_required = each.value.approval
+  }
+
   build {
     logs_bucket = google_storage_bucket.cb_logs.url
 
+    # clone + gate (mode-specific checks, rc/qa fast-forward, version)
     step {
-      name       = "alpine/git:latest"
-      entrypoint = "sh"
-      env        = ["GIT_REF=$_GIT_REF"]
-      args       = ["-c", "git clone --depth 1 --branch \"$$GIT_REF\" https://github.com/${var.github_owner}/${var.github_repo}.git /workspace/app && cd /workspace/app && git rev-parse HEAD && date +%s > /workspace/build_start"]
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      env = [
+        "GIT_REF=$_GIT_REF",
+        "_MODE=$_MODE",
+        "_GITHUB_OWNER=$_GITHUB_OWNER",
+        "_GITHUB_REPO=$_GITHUB_REPO",
+      ]
+      secret_env = ["GITHUB_TOKEN"]
+      args       = ["-c", "${local.clone_script}\nbash scripts/cb-prepare.sh"]
     }
 
     step {
@@ -428,7 +474,6 @@ resource "google_cloudbuild_trigger" "manual" {
       entrypoint = "bash"
       dir        = "/workspace/app"
       env = [
-        "MANUAL_VERSION=$_GIT_REF",
         "_ENV=$_ENV",
         "_SERVICE=$_SERVICE",
         "_PROJECT=$_PROJECT",
@@ -451,6 +496,15 @@ resource "google_cloudbuild_trigger" "manual" {
         "_RUNTIME_SA=$_RUNTIME_SA",
       ]
       args = ["scripts/cb-deploy.sh"]
+    }
+
+    # release mode: fast-forward main to the deployed tag
+    step {
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      dir        = "/workspace/app"
+      env        = ["_MODE=$_MODE", "GIT_REF=$_GIT_REF"]
+      args       = ["scripts/cb-finalize.sh"]
     }
 
     step {
@@ -481,6 +535,7 @@ resource "google_cloudbuild_trigger" "manual" {
 
   substitutions = {
     _ENV           = each.key
+    _MODE          = each.value.manual_mode
     _SERVICE       = local.app[each.key].service
     _PROJECT       = each.value.project_id
     _REGION        = var.region
@@ -494,5 +549,98 @@ resource "google_cloudbuild_trigger" "manual" {
     _BUILD_ID      = "$${BUILD_ID}"
   }
 
-  depends_on = [google_project_service.devops_apis]
+  depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
+}
+
+# ------------------------------------------------------------------
+# Release: webhook trigger (GCP-DEPLOY action=release) that tags the commit
+# currently on rc/qa as X.Y.Z, once it has a successful deploy/qa status.
+# Git/GitHub API only: its SA has no deploy permissions.
+# ------------------------------------------------------------------
+resource "google_service_account" "release" {
+  project      = var.devops_project_id
+  account_id   = "cb-${var.app_name}-release"
+  display_name = "${var.app_name} release tagging"
+}
+
+resource "google_storage_bucket_iam_member" "cb_logs_release" {
+  bucket = google_storage_bucket.cb_logs.name
+  role   = "roles/storage.admin"
+  member = "serviceAccount:${google_service_account.release.email}"
+}
+
+resource "google_project_iam_member" "release_logwriter" {
+  project = var.devops_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.release.email}"
+}
+
+resource "google_secret_manager_secret" "webhook_key_release" {
+  project   = var.devops_project_id
+  secret_id = "webhook-key-release"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "random_password" "webhook_key_release" {
+  length  = 32
+  special = false
+}
+
+resource "google_secret_manager_secret_version" "webhook_key_release" {
+  secret      = google_secret_manager_secret.webhook_key_release.id
+  secret_data = random_password.webhook_key_release.result
+}
+
+resource "google_secret_manager_secret_iam_member" "webhook_key_release" {
+  secret_id = google_secret_manager_secret.webhook_key_release.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:service-${data.google_project.devops.number}@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+}
+
+resource "google_cloudbuild_trigger" "release" {
+  project         = var.devops_project_id
+  name            = "release-tag-${var.app_name}"
+  description     = "GCP-DEPLOY release: tag the QA-tested rc/qa commit X.Y.Z"
+  location        = var.region
+  service_account = google_service_account.release.id
+
+  webhook_config {
+    secret = google_secret_manager_secret_version.webhook_key_release.id
+  }
+
+  build {
+    logs_bucket = google_storage_bucket.cb_logs.url
+
+    step {
+      name       = "gcr.io/google.com/cloudsdktool/cloud-sdk"
+      entrypoint = "bash"
+      env = [
+        "GIT_REF=rc/qa",
+        "VERSION_OVERRIDE=$_VERSION",
+        "_GITHUB_OWNER=$_GITHUB_OWNER",
+        "_GITHUB_REPO=$_GITHUB_REPO",
+        "_TAGGER_EMAIL=${google_service_account.release.email}",
+      ]
+      secret_env = ["GITHUB_TOKEN"]
+      args       = ["-c", "${local.clone_script}\nbash scripts/cb-release.sh"]
+    }
+
+    available_secrets {
+      secret_manager {
+        env          = "GITHUB_TOKEN"
+        version_name = "projects/${var.devops_project_id}/secrets/github-token/versions/latest"
+      }
+    }
+  }
+
+  substitutions = {
+    _GITHUB_OWNER = var.github_owner
+    _GITHUB_REPO  = var.github_repo
+    _VERSION      = "$(body.version)"
+  }
+
+  depends_on = [google_project_service.devops_apis, google_secret_manager_secret_iam_member.github_token]
 }
